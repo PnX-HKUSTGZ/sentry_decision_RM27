@@ -101,6 +101,17 @@ $PY arena/python/sentry_arena/batch.py --duration 120 \
 - `arena/records/ab-420-full/ab-report.md`
 - `arena/records/ab-hybrid-120-full/ab-report.md`
 
+## Round 5 诊断（未提交实验）
+
+在检测到位置停滞时，尝试 `jump` + 垂直方向 strafe，让轮足从 bevel 脱离。
+
+- 120 s utility seed 1：死亡 2 → 1，Respawn 329 → 190，说明能离开部分卡点；
+- 但 `reached` 仍为 0，目标仍然只能接近到约 1 m；
+- 实验未提交，已回退。
+
+结论不变：需要避开通往中央高地的路径（地面层 waypoint），或换一套能稳定跨越 bevel 的
+低层控制器；仅靠卡住后随机跳/横移不能保证到达。
+
 ## Round 4 诊断（未提交实验）
 
 尝试了两种路径层改动，均未改善，已回退：
