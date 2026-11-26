@@ -101,6 +101,23 @@ $PY arena/python/sentry_arena/batch.py --duration 120 \
 - `arena/records/ab-420-full/ab-report.md`
 - `arena/records/ab-hybrid-120-full/ab-report.md`
 
+## Round 4 诊断（未提交实验）
+
+尝试了两种路径层改动，均未改善，已回退：
+
+1. 先吸附到最近 `navigation.nodes` 节点，再走最后一段；
+2. 按 graph 逐 waypoint 跟随。
+
+`reached` 仍为 0。对 seed 1 的 120 s utility 日志，最典型的卡点在
+`(9.22, 7.20)`，位于中央高地平台的 bevel/边缘：
+
+- 每一拍 `move` 约 0.9，但位置完全不变；
+- `unstick` 左右交替，`nav.failed` 来回切换；
+- 云台/开火正常，底盘无法脱离平台边缘。
+
+这说明问题已经不在“找哪个点/怎么走”，而是当前低层控制器（baseline drive + sentry
+模型）无法从中央高地 bevel 脱困。继续改 waypoint 或到达半径没有意义。
+
 ## Round 3 诊断（未提交实验）
 
 为验证是否只是到达阈值问题，做了两组实验：
