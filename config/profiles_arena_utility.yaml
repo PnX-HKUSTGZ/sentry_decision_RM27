@@ -1,0 +1,8 @@
+# Arena-1 内部评估入口（utility A/B）。
+# 与 profiles_arena_rule.yaml 共用 Arena 地图，只切换策略 profile。
+map_profile: RMUC27_arena
+strategy_profile: rmuc27_utility
+
+pre_match:
+  enemy_engineer_can_climb_stairs: false
+  allow_cross_undulation: false
