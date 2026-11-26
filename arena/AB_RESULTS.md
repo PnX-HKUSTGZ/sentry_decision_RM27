@@ -101,6 +101,22 @@ $PY arena/python/sentry_arena/batch.py --duration 120 \
 - `arena/records/ab-420-full/ab-report.md`
 - `arena/records/ab-hybrid-120-full/ab-report.md`
 
+## Round 6 诊断（未提交实验）
+
+尝试了三种更底层的修正，均未改善，已回退：
+
+1. 在 Arena `navigation.nodes` 上做 A*，并把中央高地窄条
+   `x=9.18..9.99, y=5.47..9.93` 标为禁行区；
+2. 覆盖导航 move 时移除 baseline 的 `brake`；
+3. 把 baseline 动作里的 `power` 强制钳到哨兵 `power_limit`。
+
+结果 `reached` 仍为 0；典型目标最近距离仍在 1.5–7.5 m。哨兵会在
+`(9.0, 6.8)` 附近反复进出平台窄条，但无法通过。
+
+这说明不是路径搜索、刹车或功率单一因素，而是 2772 哨兵 + 当前
+baseline 低层控制器在该地形上的通过能力不足。继续在适配层调参无法解锁
+“稳定到达”。
+
 ## Round 5 诊断（未提交实验）
 
 在检测到位置停滞时，尝试 `jump` + 垂直方向 strafe，让轮足从 bevel 脱离。
