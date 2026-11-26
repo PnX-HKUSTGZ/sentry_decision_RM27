@@ -24,4 +24,7 @@ class TeammatePolicy:
 
     def act(self, observation: dict[str, Any]) -> dict[str, Any]:
         actions, self.state = self.module.act(observation, self.state)
-        return {str(slot): action for slot, action in (actions or {}).items() if str(slot) != "7"}
+        return {str(slot): action for slot, action in (actions or {}).items()}
+
+    def teammates_act(self, observation: dict[str, Any]) -> dict[str, Any]:
+        return {slot: action for slot, action in self.act(observation).items() if slot != "7"}

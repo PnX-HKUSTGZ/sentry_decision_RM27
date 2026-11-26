@@ -60,6 +60,7 @@ def main() -> int:
     if args.teammates == "baseline":
         baseline = args.baseline or app / "examples/gpt61_sol_max_2027/strategy.py"
         teammates = TeammatePolicy(sdk, Path(baseline))
+        executor.drive_fn = teammates.module.drive
     tasks: Counter[str] = Counter()
     steps = 0
     final = None
@@ -82,8 +83,9 @@ def main() -> int:
                 last_compact = compact
                 last_obs = obs
                 decision = bridge.step(compact, nav=nav)
-                action, nav = executor.act(obs, decision)
                 red_actions = teammates.act(obs) if teammates is not None else {}
+                baseline_sentry = red_actions.pop("7", None) if teammates is not None else None
+                action, nav = executor.act(obs, decision, baseline_action=baseline_sentry)
                 red_actions["7"] = action
                 tasks[(decision.get("task") or {}).get("id", "<idle>")] += 1
                 sentry = next(robot for robot in obs["robots"] if robot["slot"] == 7)

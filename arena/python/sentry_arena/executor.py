@@ -8,23 +8,22 @@ from typing import Any
 
 class Executor:
     def __init__(self, sdk: Any, speed: float = 1.0, arrive_radius: float = 0.15,
-                 stuck_window_s: float = 1.5, stuck_distance_m: float = 0.12) -> None:
+                 drive_fn: Any = None) -> None:
         self.sdk = sdk
         self.speed = speed
         self.arrive_radius = arrive_radius
-        self.stuck_window_s = stuck_window_s
-        self.stuck_distance_m = stuck_distance_m
+        self.drive_fn = drive_fn
+        self.stuck_memory: dict[str, Any] = {}
         self.last_goal: tuple[float, float] | None = None
         self.last_posture = "move"
         self.last_posture_time = -1e9
         self.last_local_target = 0
         self.last_remote_count = 0
-        self.trail: list[tuple[float, float, float]] = []
         self.reached_reported = False
-        self.stuck_until = -1.0
-        self.escape: tuple[float, float] = (0.0, 0.0)
-        self.escape_heading = 0.0
-        self.escape_sign = 1.0
+        self.zero_until = -1.0
+        self.zero_sign = 1.0
+        self.zero_escape = (0.0, 0.0)
+        self.zero_heading = 0.0
 
     def _goal(self, decision: dict[str, Any]) -> tuple[float, float] | None:
         goal = decision.get("nav_goal")
@@ -32,62 +31,81 @@ class Executor:
             return None
         return float(goal["x"]), float(goal["y"])
 
+    def _weak_base_goal(self, sentry: dict[str, Any], obs: dict[str, Any],
+                        goal: tuple[float, float], decision: dict[str, Any]) -> tuple[float, float] | None:
+        # Arena: weak robots do not heal at the supply zone.  After a respawn,
+        # first reach the own base zone to clear weak, then continue to supply.
+        if decision.get("task_state") != 5 or not sentry.get("weak"):
+            return None
+        team = obs["team"]
+        base = obs["bases"][team]
+        if math.hypot(goal[0] - base["x"], goal[1] - base["y"]) > 7.0:
+            return None
+        zone = obs["zones"].get(f"{team}_base", {})
+        if sentry["id"] in zone.get("occupants", []):
+            return None
+        return float(base["x"]), float(base["y"])
+
     def _navigation(self, sentry: dict[str, Any], obs: dict[str, Any], decision: dict[str, Any],
                     now: float) -> tuple[dict[str, Any], bool, bool]:
         goal = self._goal(decision)
         if goal is None:
             self.last_goal = None
-            self.trail.clear()
             self.reached_reported = False
-            self.stuck_until = -1.0
             return {}, False, False
 
-        if self.last_goal != goal:
-            self.last_goal = goal
-            self.trail.clear()
+        weak_goal = self._weak_base_goal(sentry, obs, goal, decision)
+        moving_goal = weak_goal or goal
+        if self.last_goal != moving_goal:
+            self.last_goal = moving_goal
             self.reached_reported = False
-            self.stuck_until = -1.0
 
-        distance = math.hypot(goal[0] - sentry["x"], goal[1] - sentry["y"])
-        if distance <= self.arrive_radius:
-            self.trail.clear()
-            self.stuck_until = -1.0
+        distance = math.hypot(moving_goal[0] - sentry["x"], moving_goal[1] - sentry["y"])
+        if weak_goal is None and distance <= self.arrive_radius:
             if not self.reached_reported:
                 self.reached_reported = True
                 return {}, True, False
             return {}, False, False
 
-        if now < self.stuck_until:
-            return ({"move": [self.escape[0] * self.speed, self.escape[1] * self.speed],
-                     "heading": self.escape_heading}, False, True)
+        if self.drive_fn is not None:
+            fields = self.drive_fn(sentry, moving_goal, obs, self.stuck_memory,
+                                   tolerance=self.arrive_radius)
+            move = fields.get("move", (0.0, 0.0))
+            action: dict[str, Any] = {"move": [move[0] * self.speed, move[1] * self.speed]}
+            for key in ("heading", "power"):
+                if key in fields:
+                    action[key] = fields[key]
+            if "power" in action:
+                action["power"] = min(float(action["power"]), float(sentry.get("power_limit", 45)))
+            memory = self.stuck_memory.get(str(sentry["slot"]), {})
+            if math.hypot(move[0], move[1]) < 0.01 and distance > self.arrive_radius:
+                if now < self.zero_until:
+                    return ({"move": [self.zero_escape[0] * self.speed,
+                                       self.zero_escape[1] * self.speed],
+                             "heading": self.zero_heading, "power": min(200.0, float(sentry.get("power_limit", 45)))}, False, True)
+                # A robot pinned against a wall often gets no route at all.
+                # Drive toward the field centre for a moment instead of backing
+                # further into the wall.
+                angle = math.atan2(7.5 - sentry["y"], 14.0 - sentry["x"]) + self.zero_sign * 0.4
+                self.zero_sign *= -1.0
+                self.zero_escape = (math.cos(angle), math.sin(angle))
+                self.zero_heading = angle
+                self.zero_until = now + 0.8
+                return ({"move": [self.zero_escape[0] * self.speed,
+                                   self.zero_escape[1] * self.speed],
+                         "heading": self.zero_heading, "power": min(200.0, float(sentry.get("power_limit", 45)))}, False, True)
+            failed = weak_goal is None and now < memory.get("until", -1)
+            return action, False, failed
 
-        direction = self.sdk.navigate(sentry, goal, obs["arena"])
+        # Fallback for runs without a baseline teammate module.
+        direction = self.sdk.navigate(sentry, moving_goal, obs["arena"])
         vx, vy = direction
         if math.hypot(vx, vy) < 1e-6:
             return {"move": [0.0, 0.0]}, False, False
-
         heading = getattr(direction, "heading", None)
-        action = {
-            "move": [vx * self.speed, vy * self.speed],
-            "heading": heading if heading is not None else math.atan2(vy, vx),
-        }
-
-        self.trail.append((now, sentry["x"], sentry["y"]))
-        while self.trail and now - self.trail[0][0] > self.stuck_window_s:
-            self.trail.pop(0)
-        if len(self.trail) >= 5 and now - self.trail[0][0] >= 1.0 and not self.reached_reported:
-            moved = math.hypot(self.trail[-1][1] - self.trail[0][1],
-                               self.trail[-1][2] - self.trail[0][2])
-            if moved < self.stuck_distance_m:
-                angle = math.atan2(vy, vx) + math.pi + self.escape_sign * 0.8
-                self.escape_sign *= -1.0
-                self.escape = (math.cos(angle), math.sin(angle))
-                self.escape_heading = angle
-                self.stuck_until = now + 0.7
-                self.trail.clear()
-                return ({"move": [self.escape[0] * self.speed, self.escape[1] * self.speed],
-                         "heading": self.escape_heading}, False, True)
-        return action, False, False
+        return ({"move": [vx * self.speed, vy * self.speed],
+                 "heading": heading if heading is not None else math.atan2(vy, vx)},
+                False, False)
 
     def _target(self, sentry: dict[str, Any], obs: dict[str, Any], decision: dict[str, Any]) -> dict[str, Any] | None:
         if decision.get("task_state") == 3:
@@ -148,7 +166,6 @@ class Executor:
                     self.last_remote_count = target
                     merged["buy_ammo"] = {"amount": 100, "remote": True}
             elif kind == 2:
-                # Arena has no free-revive confirmation; natural respawn is automatic.
                 pass
             elif kind == 3:
                 merged["revive"] = True
@@ -156,12 +173,28 @@ class Executor:
                 merged["remote_heal"] = True
         return merged
 
-    def act(self, obs: dict[str, Any], decision: dict[str, Any]) -> tuple[dict[str, Any], dict[str, bool]]:
+    def act(self, obs: dict[str, Any], decision: dict[str, Any],
+            baseline_action: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, bool]]:
         sentry = next(robot for robot in obs["robots"] if robot["slot"] == 7)
         now = float(obs["time"])
-        action: dict[str, Any] = {}
-
         nav_action, reached, failed = self._navigation(sentry, obs, decision, now)
+
+        if baseline_action is not None:
+            # The baseline supplies combat aim/fire/posture; the decision layer
+            # only overrides the navigation goal when it has one.
+            action = dict(baseline_action)
+            if "move" in nav_action:
+                action["move"] = nav_action["move"]
+                if "heading" in nav_action:
+                    action["heading"] = nav_action["heading"]
+                else:
+                    action.pop("heading", None)
+                if "power" in nav_action:
+                    action["power"] = nav_action["power"]
+            action.update(self._actions(decision))
+            return action, {"reached": reached, "failed": failed}
+
+        action: dict[str, Any] = {}
         action.update(nav_action)
         action.update(self._aim_and_fire(sentry, obs, decision))
         action.update(self._posture(sentry, decision, now))

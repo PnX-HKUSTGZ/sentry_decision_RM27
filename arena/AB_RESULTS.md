@@ -9,48 +9,75 @@
 - 阵容: `1:2712 / 3:305 / 4:305 / 6:2763 / 7:2772`
 - 对手: `gpt61_sol_max_2027`
 - 队友: 红方 1/3/4/6 使用 `gpt61_sol_max_2027` baseline，7 号由决策桥覆盖
-- 时长: 420 s，seed 1..20，rule 与 utility 各 20 局
-- 执行器: `sdk.navigate` + 简单卡住恢复；简单几何瞄准；两臂共用
+- 两轮：Round 1 简单执行器；Round 2 baseline 低层 + 决策层覆盖导航
 
-## 结果
+## Round 1：简单执行器，420 s
 
-| policy | games | W/L/D | deaths/game | damage | kills | red control | blue control |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| rule | 20 | 0/20/0 | 2.70 ± 1.53 | 1215 ± 477 | 3.0 | 26.5 | 301.2 |
-| utility | 20 | 0/20/0 | 5.60 ± 0.88 | 354 ± 257 | 1.1 | 9.9 | 323.7 |
+- 执行器: `sdk.navigate` + 简单脱困；简单几何瞄准
+- seed 1..20，rule / utility 各 20 局
 
-配对差异：
+| policy | W/L/D | deaths/game | damage | kills | red control | blue control |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| rule | 0/20/0 | 2.70 ± 1.53 | 1215 ± 477 | 3.0 | 26.5 | 301.2 |
+| utility | 0/20/0 | 5.60 ± 0.88 | 354 ± 257 | 1.1 | 9.9 | 323.7 |
 
-- 死亡数：utility 比 rule 平均多 `+2.9`（SD 1.77）；20 个 seed 中 utility 更差 18 个、持平 1 个、更好 1 个。
-- 伤害：utility 比 rule 平均少 `-861`（SD 535）。
-
-## 任务时间占比
+任务时间占比：
 
 | policy | Navigate | Scan | Outpost | Heal | Resource | Respawn |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | rule | 7.4% | 60.3% | 0.0% | 15.1% | 0.0% | 16.2% |
 | utility | 24.1% | 0.0% | 0.0% | 37.3% | 0.0% | 35.0% |
 
-## 诊断
+诊断：utility 的 Heal 导航失败 1867 次 / rule 565 次；Navigate 失败 993 / 129。
+复活后常卡在 `(7.4, 12.8)` 附近，去 `own_base_supply` 的路径被地形挡住。
+这轮差距主要由执行器放大，不能作为 utility 的最终结论。
 
-这不是一个干净的“utility 决策更差”的结论，执行层有明显混杂因素：
+## Round 2：baseline 低层 + 决策层，120 s
 
-1. **Heal 导航失败率过高**：20 局中 rule 记录 565 次 `Heal: 导航失败`，utility 记录 1867 次；
-   `Navigate: 导航失败` 分别为 129 / 993 次。
-2. utility 大量进入 Heal/Respawn 循环，规则策略更多停留在 Scan。utility 的 72% 时间在
-   Heal + Respawn，rule 为 31%。
-3. 典型卡点：复活后在 `(7.4, 12.8)` 附近反复尝试去 `own_base_supply`，位置几乎不变，
-   `sdk.navigate` 给的方向被墙体/地形挡住；现有 unstick 只有 0.7 s，无法脱困。
-4. 复活后处于 weak 状态，去补给区的路径和回血条件更苛刻；当前执行器没有“先去基地/前哨
-   清除 weak 再去补给”的策略。
-5. 瞄准是简单几何控制器，rule/utility 两臂一致，因此不影响相对比较，但会压低绝对伤害。
+- 低层：baseline `drive/unstick` 负责脱困、底盘运动；baseline sentry 的
+  `aim/fire/posture` 作为固定战斗控制器；
+- 高层：rule/utility 只决定 Task；`Navigate` / `Heal` 时覆盖 `move/heading`；
+- `Scan` / `Outpost` 时保留 baseline 的战斗动作；
+- 两臂使用同一低层控制器，减少瞄准/脱困差异对 A/B 的影响。
 
-因此，本轮结论应表述为：
+| policy | W/L/D | deaths/game | damage | kills | red control | blue control |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| rule | 0/20/0 | 1.60 | 759 | 1.6 | 0.452 | 80.600 |
+| utility | 1/19/0 | 1.40 | 562 | 1.4 | 1.540 | 77.277 |
 
-> 在当前简单执行器下，utility 策略显著更差；但差异主要由 Heal/Navigate 执行失败放大，
-> 还不能据此否定 utility 的决策质量。
+任务时间占比：
+
+| policy | Navigate | Scan | Outpost | Heal | Resource | Respawn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| rule | 6.0% | 57.6% | 0.0% | 9.6% | 0.0% | 20.9% |
+| utility | 50.5% | 0.0% | 0.0% | 14.9% | 0.0% | 19.6% |
+
+配对观察：
+
+- utility 死亡数 `1.40`，低于 rule `1.60`；
+- utility 拿到 1 胜（seed 7），rule 0 胜；
+- utility 伤害 `562`，低于 rule `759`；
+- utility 仍有 50.5% 时间在 Navigate，完全没有 Scan/Outpost。
+
+导航稳定性：
+
+| policy | nav_failed 样本 | Heal 失败 | Navigate 失败 |
+| --- | ---: | ---: | ---: |
+| rule | 2017 / 24020 | 1152 | 203 |
+| utility | 8460 / 24020 | 2081 | 1466 |
+
+## 结论
+
+1. 加入 baseline 低层控制器后，utility 的死亡数从 `5.60` 降到 `1.40`，说明 Round 1 的
+   巨大差距主要来自 Heal/Navigate 执行失败，而不是 utility 决策本身。
+2. 在固定低层控制器下，utility 的生存略好于 rule，但伤害更低，且把一半时间花在
+   Navigate 上；utility 的 Task 选择仍偏向“移动到某个点”，而不是 Scan/Outpost。
+3. 导航仍不够稳定：20 局合计 utility 有 8460 个 `nav.failed` 样本（rule 2017）；
+   Heal/Navigate 路径问题尚未解决。因此还不能宣称“导航稳定”或给出最终策略结论。
 
 ## 复现
+
+Round 1（简单执行器，420 s）：
 
 ```bash
 PY=arena/runtime/arena-1-0.8.0-beta.2/opt/Arena-1/resources/runtime/python/bin/python3
@@ -60,12 +87,24 @@ $PY arena/python/sentry_arena/batch.py --duration 420 \
   --out-dir arena/records/ab-420-full
 ```
 
-报告：`arena/records/ab-420-full/ab-report.md`（不提交）。
+Round 2（baseline 低层，120 s）：
+
+```bash
+$PY arena/python/sentry_arena/batch.py --duration 120 \
+  --seeds 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 \
+  --workers 4 --opponent gpt61_sol_max_2027 --teammates baseline \
+  --out-dir arena/records/ab-hybrid-120-full
+```
+
+原始报告不提交：
+
+- `arena/records/ab-420-full/ab-report.md`
+- `arena/records/ab-hybrid-120-full/ab-report.md`
 
 ## 下一步
 
-1. **先修执行器导航**：复用 baseline 的 unstick/路径跟随，或补一个 1.5 s 的多方向脱困；
-   目标是 Heal/Navigate 失败率降到 rule 的量级。
-2. **处理 weak**：复活后先到己方基地/前哨 zone 清 weak，再回补给区。
-3. **再跑同一 A/B**；在执行器稳定前，不把胜负/控制度当 utility 的结论。
-4. 之后再考虑 Outpost/Scan 的瞄准与站位优化。
+1. 真正修导航：在 `sdk.navigate` 的图搜索之上做 waypoint 跟随，或直接复用 baseline 的
+   `drive` + 多段路径；目标是把 utility 的 `nav.failed` 降到 rule 量级。
+2. 处理 weak：复活后先到己方基地/前哨清 weak，再回补给区。
+3. 用 420 s、20 seed 重跑 Round 2，再判断 utility 是否值得继续调参。
+4. 之后再加 Outpost/Scan 的站位与瞄准策略。
