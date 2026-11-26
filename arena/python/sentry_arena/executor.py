@@ -66,9 +66,10 @@ class Executor:
         if math.hypot(vx, vy) < 1e-6:
             return {"move": [0.0, 0.0]}, False, False
 
+        heading = getattr(direction, "heading", None)
         action = {
             "move": [vx * self.speed, vy * self.speed],
-            "heading": math.atan2(vy, vx),
+            "heading": heading if heading is not None else math.atan2(vy, vx),
         }
 
         self.trail.append((now, sentry["x"], sentry["y"]))

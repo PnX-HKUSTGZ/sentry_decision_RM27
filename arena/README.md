@@ -5,10 +5,12 @@
 
 这不是 Arena 参赛适配，不涉及 docker 提交沙箱、GUI 打包或全队协同。
 
+首轮 20-seed A/B 的结果与诊断见 [AB_RESULTS.md](AB_RESULTS.md)。
+
 ## 目录
 
 - `bridge/`：不依赖 ROS 的 C++ 决策桥，JSONL stdin/stdout。
-- `python/sentry_arena/`：观测提取、桥客户端、执行器、运行入口、地图生成。
+- `python/sentry_arena/`：观测提取、桥客户端、执行器、队友 baseline、批量 A/B、地图生成。
 - `config/`：Arena 评测参数（预留）。
 - `tests/`：P0 契约与回放测试（后续补充）。
 - `runtime/`：解包的 Arena 运行时与策略库，**不提交**。
@@ -86,13 +88,25 @@ $PY arena/python/sentry_arena/run.py --duration 60 --seed 42 --policy utility \
   --opponent gpt61_sol_max_2027
 ```
 
-A/B：
+A/B 批量（20 seeds，rule 与 utility 各 20 局）：
 
 ```bash
-$PY arena/python/sentry_arena/run.py --duration 60 --seed 42 --policy rule
+$PY arena/python/sentry_arena/batch.py --duration 420 \
+  --seeds 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 \
+  --workers 4 --opponent gpt61_sol_max_2027 --teammates baseline \
+  --out-dir arena/records/ab-420
 ```
 
-日志默认写入 `arena/records/`。
+输出：
+
+```text
+arena/records/ab-420/ab-<policy>-seed<seed>.jsonl
+arena/records/ab-420/ab-<policy>-seed<seed>.summary.json
+arena/records/ab-420/ab-report.json
+arena/records/ab-420/ab-report.md
+```
+
+日志默认写入 `arena/records/`，不提交。
 
 ## 协议
 

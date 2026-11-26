@@ -14,6 +14,7 @@ sys.path.insert(0, str(REPO / "arena/python"))
 from sentry_arena.bridge_client import BridgeClient  # noqa: E402
 from sentry_arena.executor import Executor  # noqa: E402
 from sentry_arena.obs import extract  # noqa: E402
+from sentry_arena.teammates import TeammatePolicy  # noqa: E402
 
 
 def find_arena_app() -> Path:
@@ -30,6 +31,8 @@ def main() -> int:
     parser.add_argument("--policy", choices=("rule", "utility"), default="utility")
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--opponent", default=None, help="saved Arena strategy key")
+    parser.add_argument("--teammates", choices=("baseline", "idle"), default="baseline")
+    parser.add_argument("--baseline", type=Path, help="teammate strategy.py path")
     parser.add_argument("--config", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
@@ -50,27 +53,52 @@ def main() -> int:
         from rmuc_arena.catalog import resolve_strategy  # noqa: E402
         opponent = str(resolve_strategy(args.opponent))
 
-    env = ArenaEnv(season="2027", duration=args.duration, compact=False,
+    env = ArenaEnv(season="2027", duration=args.duration, compact=True,
                    opponent=opponent, sandbox="trusted-local")
     executor = Executor(sdk, speed=args.speed)
+    teammates = None
+    if args.teammates == "baseline":
+        baseline = args.baseline or app / "examples/gpt61_sol_max_2027/strategy.py"
+        teammates = TeammatePolicy(sdk, Path(baseline))
     tasks: Counter[str] = Counter()
     steps = 0
     final = None
+    sentry_deaths = 0
+    was_alive = True
+    last_compact = None
+    last_obs = None
+    metadata = {}
     try:
         state = env.reset(seed=args.seed)
+        metadata = dict(env.metadata)
+        arena = state["observations"]["red"].get("arena")
         nav = {"reached": False, "failed": False}
         with BridgeClient(config=config) as bridge, output.open("w", encoding="utf-8") as log:
             while True:
                 obs = state["observations"]["red"]
+                if arena is not None:
+                    obs["arena"] = arena
                 compact = extract(obs)
+                last_compact = compact
+                last_obs = obs
                 decision = bridge.step(compact, nav=nav)
                 action, nav = executor.act(obs, decision)
+                red_actions = teammates.act(obs) if teammates is not None else {}
+                red_actions["7"] = action
                 tasks[(decision.get("task") or {}).get("id", "<idle>")] += 1
                 sentry = next(robot for robot in obs["robots"] if robot["slot"] == 7)
+                if was_alive and not sentry["alive"]:
+                    sentry_deaths += 1
+                was_alive = sentry["alive"]
                 log.write(json.dumps({
                     "time": compact["time"],
                     "sentry": {"x": sentry["x"], "y": sentry["y"], "hp": sentry["hp"],
-                               "ammo": sentry["ammo"], "alive": sentry["alive"]},
+                               "ammo": sentry["ammo"], "alive": sentry["alive"],
+                               "damage": sentry.get("damage", 0), "kills": sentry.get("kills", 0)},
+                    "teams": {"red_control": obs["teams"]["red"]["control"],
+                              "blue_control": obs["teams"]["blue"]["control"],
+                              "red_base_hp": obs["bases"]["red"]["hp"],
+                              "blue_base_hp": obs["bases"]["blue"]["hp"]},
                     "decision": decision,
                     "action": action,
                     "nav": nav,
@@ -81,14 +109,42 @@ def main() -> int:
                     break
                 if compact["time"] >= args.duration:
                     break
-                state = env.step({"red": {"7": action}, "blue": {}})
+                state = env.step({"red": red_actions, "blue": {}})
     finally:
         env.close()
 
     info = (final or {}).get("info", {})
-    print(f"steps={steps} time={compact['time']:.1f}s tasks={dict(tasks)}")
+    summary = {
+        "policy": args.policy,
+        "seed": args.seed,
+        "duration": args.duration,
+        "opponent": args.opponent,
+        "teammates": args.teammates,
+        "steps": steps,
+        "time": last_compact["time"] if last_compact else 0.0,
+        "winner": info.get("winner"),
+        "reason": info.get("reason"),
+        "rules_hash": metadata.get("rules_hash"),
+        "engine_hash": metadata.get("engine_hash"),
+        "lineup": metadata.get("team_lineup"),
+        "sentry_deaths": sentry_deaths,
+        "tasks": dict(tasks),
+        "final": None if last_obs is None else {
+            "sentry_hp": next(r for r in last_obs["robots"] if r["slot"] == 7)["hp"],
+            "sentry_damage": next(r for r in last_obs["robots"] if r["slot"] == 7).get("damage", 0),
+            "sentry_kills": next(r for r in last_obs["robots"] if r["slot"] == 7).get("kills", 0),
+            "red_control": last_obs["teams"]["red"]["control"],
+            "blue_control": last_obs["teams"]["blue"]["control"],
+            "red_base_hp": last_obs["bases"]["red"]["hp"],
+            "blue_base_hp": last_obs["bases"]["blue"]["hp"],
+        },
+    }
+    summary_path = output.with_suffix(".summary.json")
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"steps={steps} time={summary['time']:.1f}s tasks={dict(tasks)} deaths={sentry_deaths}")
     print(f"winner={info.get('winner')} reason={info.get('reason')}")
     print(f"log={output}")
+    print(f"summary={summary_path}")
     return 0
 
 
