@@ -101,6 +101,25 @@ $PY arena/python/sentry_arena/batch.py --duration 120 \
 - `arena/records/ab-420-full/ab-report.md`
 - `arena/records/ab-hybrid-120-full/ab-report.md`
 
+## Round 3 诊断（未提交实验）
+
+为验证是否只是到达阈值问题，做了两组实验：
+
+1. 把 `arrive_radius` 从 0.15 放宽到 0.19（仍小于 core 的 0.2）：`reached` 仍为 0。
+2. 在离目标 2 m 内、`drive` 返回零方向时直接朝目标推进：`reached` 仍为 0。
+
+两组实验都未改善，已回退。对 seed 1 的 120 s utility 日志统计，目标最近接近距离：
+
+| 目标 | 最近距离 |
+| --- | ---: |
+| `own_outpost_side` (10.83, 9.30) | 1.02 m |
+| `own_base_supply` (1.70, 12.59) | 3.14 m |
+| `enemy_outpost_opposite` (12.17, 3.70) | 4.69 m |
+
+说明不是阈值问题，而是目标点与当前瞬时方向导航不匹配：多数目标不在导航图上，
+`drive` 在离目标约 1 m 处就无路可走。下一步必须做 waypoint 图搜索/路径跟随，
+而不是继续调到达半径或短距离启发式。
+
 ## 下一步
 
 1. 真正修导航：在 `sdk.navigate` 的图搜索之上做 waypoint 跟随，或直接复用 baseline 的
