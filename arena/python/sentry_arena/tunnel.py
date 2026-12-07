@@ -65,7 +65,11 @@ class TunnelPrelude:
         # Central highland is not the red-side tunnel approach.  Treating it
         # as red side made a revived sentry drive back towards (8.9, 11.35)
         # and press against the own-outpost geometry for the rest of the match.
-        return 9.0 < x < 18.0 and 3.0 < y < 11.4
+        # Keep the own-outpost buff (11.46, 11.33) and the staging strip
+        # north of y=10.8 out of this exclusion; otherwise a revived sentry
+        # that has already reached the buff cannot hand control to the
+        # return tunnel and oscillates in place against the deck geometry.
+        return 9.0 < x < 18.0 and 3.0 < y < 10.8
 
     @staticmethod
     def _goal_is_high(goal: tuple[float, float]) -> bool:

@@ -343,6 +343,15 @@ double UtilityTaskPolicy::score_navigate(const WorldState& world, const Context&
   // 己方半场有风险时，不要过度深入敌方半场。
   const bool enemy_half = point.rfind("enemy_", 0) == 0;
   if (enemy_half) {
+    // 早段同样抑制「导航到敌方前哨点位」，否则 Outpost 被压住了，
+    // Navigate 仍会把哨兵送过隧道，等于提前进攻。
+    if (point.rfind("enemy_outpost_", 0) == 0) {
+      const int duration = static_cast<int>(config_.number("match.duration_s").value_or(420.0));
+      const int elapsed = std::max(0, duration - up.game_time_remaining);
+      if (static_cast<double>(elapsed) < outpost_attack_after_s_) {
+        value -= outpost_early_penalty_;
+      }
+    }
     value -= 0.7 * context.own_risk;
     if (up.self_hp < 100 || up.self_ammo < 40) {
       value -= 0.35;

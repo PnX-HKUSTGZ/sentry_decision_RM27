@@ -536,6 +536,19 @@ void test_enemy_outpost_early_penalty_suppresses_outpost() {
   CHECK(plan.call->task == "Outpost");
 }
 
+void test_early_penalty_suppresses_enemy_navigate() {
+  const PolicyConfig config = make_aggressive_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(0.0, 0.0);
+  world.upstream.game_time_remaining = 420;  // elapsed 0 s
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  if (plan.call->task == "Navigate") {
+    CHECK(target_of(plan).rfind("enemy_outpost_", 0) != 0);
+  }
+}
+
 void test_advantage_bias_prefers_enemy_side() {
   PolicyConfig config = make_config();
   config.numbers["utility.advantage_prior"] = 0.5;
@@ -585,6 +598,7 @@ int main() {
   test_no_navigate_churn_at_destination();
   test_owned_outpost_is_not_attacked();
   test_enemy_outpost_early_penalty_suppresses_outpost();
+  test_early_penalty_suppresses_enemy_navigate();
   test_advantage_bias_prefers_enemy_side();
 
   if (g_failures == 0) {

@@ -37,6 +37,16 @@ class TunnelContractTest(unittest.TestCase):
         self.assertIsNone(action)
         self.assertFalse(prelude.active)
 
+    def test_return_from_own_outpost_buff_uses_tunnel(self) -> None:
+        # The highland-exit staging point is the own outpost buff.  It must
+        # count as the high side of the return tunnel, not central highland.
+        prelude = TunnelPrelude()
+        x, y = _follow(prelude, (11.461, 11.334), (1.697, 12.592))
+        self.assertEqual(prelude.mode, "back")
+        self.assertTrue(prelude.done)
+        self.assertAlmostEqual(x, 8.99, places=1)
+        self.assertAlmostEqual(y, 11.49, places=1)
+
     def test_outbound_then_return_then_outbound_again(self) -> None:
         prelude = TunnelPrelude()
         x, y = _follow(prelude, (8.90, 11.35), (12.0, 4.0))
