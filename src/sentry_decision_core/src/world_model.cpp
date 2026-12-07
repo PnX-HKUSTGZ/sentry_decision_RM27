@@ -81,7 +81,8 @@ void WorldModel::update_outpost_trend(OutpostTrend* trend, int* last_hp, TimePoi
   trend->under_attack = now - *last_damage < Duration{1500};
 }
 
-void WorldModel::update_engagement(EngagementState* engagement, TimePoint now, int hp, int ammo) {
+void WorldModel::update_engagement(EngagementState* engagement, TimePoint now, int hp, int ammo,
+                                   bool firing_is_engagement) {
   if (!engagement_initialized_) {
     engagement_initialized_ = true;
     engaged_ = false;
@@ -96,8 +97,8 @@ void WorldModel::update_engagement(EngagementState* engagement, TimePoint now, i
     engagement->last_damage = now;
     last_engagement_at_ = now;
   }
-  if (ammo < last_self_ammo_) {
-    // 开火也算交战；打前哨站同样会扣弹，因此 Outpost 分支用 calm 奖励而不是硬门限。
+  if (firing_is_engagement && ammo < last_self_ammo_) {
+    // 只有非 Outpost 任务下的开火才算交战；拆前哨会扣弹，但不是与机器人交战。
     engagement->last_shot = now;
     last_engagement_at_ = now;
   }
@@ -108,7 +109,7 @@ void WorldModel::update_engagement(EngagementState* engagement, TimePoint now, i
   last_self_ammo_ = ammo;
 }
 
-WorldState WorldModel::snapshot(TimePoint now) {
+WorldState WorldModel::snapshot(TimePoint now, bool firing_is_engagement) {
   WorldState state;
   state.stamp = now;
 
@@ -144,7 +145,8 @@ WorldState WorldModel::snapshot(TimePoint now) {
     update_outpost_trend(&state.enemy_outpost_trend, &last_enemy_trend_hp_,
                          &last_enemy_trend_sample_, &last_enemy_damage_at_,
                          &enemy_trend_initialized_, upstream.enemy_outpost_hp, now);
-    update_engagement(&state.engagement, now, upstream.self_hp, upstream.self_ammo);
+    update_engagement(&state.engagement, now, upstream.self_hp, upstream.self_ammo,
+                      firing_is_engagement);
   }
   state.upstream.our_outpost_owner = our_outpost_owner_;
   state.upstream.enemy_outpost_owner = enemy_outpost_owner_;

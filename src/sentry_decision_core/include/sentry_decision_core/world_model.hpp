@@ -19,14 +19,16 @@ class WorldModel {
   WorldModel(UpstreamSource& upstream, OdometrySource& odometry, NavigationSink& navigation,
              WorldTimeouts timeouts);
 
-  WorldState snapshot(TimePoint now);
+  // firing_is_engagement=false 时，弹药减少不视为交战（例如 Outpost 任务正在拆前哨）。
+  WorldState snapshot(TimePoint now, bool firing_is_engagement = true);
 
  private:
   void update_outpost_owner(OutpostOwner* owner, int* previous_hp, bool* pending,
                             TimePoint* pending_at, int hp, OutpostControl control, TimePoint now);
   void update_outpost_trend(OutpostTrend* trend, int* last_hp, TimePoint* last_sample,
                             TimePoint* last_damage, bool* initialized, int hp, TimePoint now);
-  void update_engagement(EngagementState* engagement, TimePoint now, int hp, int ammo);
+  void update_engagement(EngagementState* engagement, TimePoint now, int hp, int ammo,
+                         bool firing_is_engagement);
 
   UpstreamSource& upstream_;
   OdometrySource& odometry_;
@@ -57,7 +59,7 @@ class WorldModel {
   TimePoint last_our_damage_at_{};
   TimePoint last_enemy_damage_at_{};
 
-  // 交战状态：只由 runtime 维护；当前先用受击/开火痕迹，后续可接目标锁定。
+  // 交战状态：只由 runtime 维护。受击一定算；开火仅在非 Outpost 任务下算。
   bool engagement_initialized_ = false;
   bool engaged_ = false;
   int last_self_hp_ = 0;

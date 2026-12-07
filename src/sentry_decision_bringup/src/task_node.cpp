@@ -214,7 +214,12 @@ class TaskDecisionNode : public rclcpp::Node {
 
   void tick() {
     const TimePoint now = SteadyClock::now();
-    const sentry_decision::WorldState world = world_model_.snapshot(now);
+    // 拆前哨时的开火会扣弹，但那不是与机器人交战；只在该任务之外把开火算作交战。
+    const auto active = runner_.snapshot();
+    const bool on_outpost = active.has_value() &&
+                            active->status == sentry_decision::TaskStatus::kRunning &&
+                            active->task == "Outpost";
+    const sentry_decision::WorldState world = world_model_.snapshot(now, !on_outpost);
 
     runner_.tick(world, now);
     if (const auto result = runner_.take_result(); result.has_value()) {
