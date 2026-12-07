@@ -1,0 +1,63 @@
+# Contract checks for the bidirectional left-tunnel prelude.
+from __future__ import annotations
+
+import unittest
+
+from sentry_arena.tunnel import TunnelPrelude
+
+
+def _follow(prelude: TunnelPrelude, start: tuple[float, float],
+            goal: tuple[float, float]) -> tuple[float, float]:
+    sentry = {"x": start[0], "y": start[1], "alive": True, "transform_progress": 1.0}
+    for _ in range(300):
+        action = prelude.step(sentry, goal, 1)
+        if action is None:
+            break
+        dx, dy = action["move"]
+        sentry["x"] += dx * 0.3
+        sentry["y"] += dy * 0.3
+        sentry["transform_progress"] = 1.0
+    return sentry["x"], sentry["y"]
+
+
+class TunnelContractTest(unittest.TestCase):
+    def test_base_supply_starts_tunnel_to_highland(self) -> None:
+        prelude = TunnelPrelude()
+        x, y = _follow(prelude, (1.697, 12.592), (12.167, 3.702))
+        self.assertAlmostEqual(x, 12.65, places=1)
+        self.assertAlmostEqual(y, 12.45, places=1)
+        self.assertEqual(prelude.mode, "out")
+        self.assertTrue(prelude.done)
+
+    def test_central_highland_does_not_restart_tunnel(self) -> None:
+        prelude = TunnelPrelude()
+        action = prelude.step(
+            {"x": 10.70, "y": 10.61, "alive": True, "transform_progress": 1.0},
+            (12.167, 3.702), 1)
+        self.assertIsNone(action)
+        self.assertFalse(prelude.active)
+
+    def test_outbound_then_return_then_outbound_again(self) -> None:
+        prelude = TunnelPrelude()
+        x, y = _follow(prelude, (8.90, 11.35), (12.0, 4.0))
+        self.assertAlmostEqual(x, 12.59, places=1)
+        self.assertAlmostEqual(y, 12.74, places=1)
+        self.assertEqual(prelude.mode, "out")
+        self.assertTrue(prelude.done)
+
+        x, y = _follow(prelude, (12.65, 12.45), (1.697, 12.592))
+        self.assertAlmostEqual(x, 8.99, places=1)
+        self.assertAlmostEqual(y, 11.49, places=1)
+        self.assertEqual(prelude.mode, "back")
+        self.assertTrue(prelude.done)
+
+        # The old implementation stayed done forever and never used the tunnel
+        # again.  A new highland goal must re-arm the outbound route.
+        x, y = _follow(prelude, (8.90, 11.35), (12.0, 4.0))
+        self.assertAlmostEqual(x, 12.59, places=1)
+        self.assertAlmostEqual(y, 12.74, places=1)
+        self.assertEqual(prelude.mode, "out")
+
+
+if __name__ == "__main__":
+    unittest.main()

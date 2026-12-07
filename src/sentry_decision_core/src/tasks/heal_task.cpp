@@ -11,6 +11,10 @@ namespace sentry_decision {
 namespace {
 
 constexpr Duration kSupplyAmmoWindow{5000};
+// A navigation failure within this extra radius is treated as "still entering
+// the zone": the adapter may be unsticking at the base wall, and aborting
+// here used to send the sentry away at partial HP.
+constexpr double kNearZoneTolerance = 1.0;
 
 std::string point_name(std::string_view name) {
   return std::string(name);
@@ -124,7 +128,11 @@ TaskOutput HealTask::tick(const WorldState& world, TimePoint now) {
     // 离开目标区域后，5 s 领取确认窗口重新计时；否则短暂离开再回来会
     // 沿用上一次的计时，导致提前失败。
     ammo_wait_started_ = false;
-    if (world.nav.failed) {
+    // A base recovery is the last safe fallback: a transient adapter stuck
+    // flag must not turn it into a Heal/None oscillation at 40 HP.  Keep the
+    // goal live and let the adapter's unstick path drive it in.
+    if (world.nav.failed && zone_ != ZoneKind::kBaseSupply &&
+        distance > zone_radius_ + kNearZoneTolerance) {
       out.status = TaskStatus::kFailure;
       out.detail = "导航失败";
       return out;

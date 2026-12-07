@@ -1,0 +1,8 @@
+# Arena-1 内部评估入口（rule-based）。
+# 地图点位由 arena/python/sentry_arena/calibrate_map.py 生成。
+map_profile: RMUC27_arena
+strategy_profile: rmuc27
+
+pre_match:
+  enemy_engineer_can_climb_stairs: false
+  allow_cross_undulation: false

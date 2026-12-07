@@ -64,6 +64,25 @@ xhost +SI:localuser:root # 若遇到 RViz/Gazebo 无法显示，执行此命令�
 > `tools/build_nav_image.sh` 从本地 `sentry_navgation_RM27` 重建 `rm27_nav:jazzy`，导航仓库变化后不再需要改 demo。
 ```
 
+#### RM Arena
+
+启动 RM Arena
+
+```
+REPO=/home/miniese/github/RM27
+APP=$REPO/sentry_decision_RM27/arena/runtime/arena-1-0.8.0-beta.2/opt/Arena-1/resources/runtime/app
+PY=$REPO/sentry_decision_RM27/arena/runtime/arena-1-0.8.0-beta.2/opt/Arena-1/resources/runtime/python/bin/python3
+DATA=$REPO/sentry_decision_RM27/arena/records/gui-data
+
+cd "$APP"
+tail -f /dev/null | env HOME=/home/miniese \
+  RMUC_RESOURCE_ROOT="$APP" RMUC_USER_DATA="$DATA" \
+  "$PY" -B -m rmuc_arena.desktop \
+  --data-dir "$DATA" --sandbox trusted-local --port 8777
+```
+
+随后打开 `http://127.0.0.1:8777`
+
 #### 启动导航仓库
 
 ```bash

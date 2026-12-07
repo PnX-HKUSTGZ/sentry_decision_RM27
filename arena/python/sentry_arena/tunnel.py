@@ -1,0 +1,149 @@
+# Shared left-tunnel routing for the Arena 2773 folding sentry.
+# The production Arena adapter uses this before handing the final goal back
+# to the normal route follower.  It is deliberately independent of baseline.
+from __future__ import annotations
+
+import math
+from typing import Any
+
+# Last flag: keep the robot folded while driving this leg.
+ROUTE = [
+    (8.90, 11.35, False),
+    (9.32, 11.70, False),
+    (9.32, 12.10, True),
+    (9.32, 12.50, True),
+    (9.32, 12.90, True),
+    (9.32, 13.45, True),
+    (9.32, 13.75, True),
+    (10.60, 13.65, False),
+    (12.65, 13.00, False),
+    (12.65, 12.45, False),
+]
+# Reverse trip: highland -> left tunnel -> red-side floor.  The folded flags
+# are reversed with the coordinates, so folding happens at the highland mouth
+# and unfolding happens on the red-side approach.
+INBOUND_ROUTE = list(reversed(ROUTE))
+
+
+class TunnelPrelude:
+    """Drive through the left road tunnel in both directions.
+
+    The first version only handled the first entry and kept ``done`` set for
+    the rest of the match, so every later return/entry fell back to the long
+    outer route.  This class now tracks direction and re-arms after each
+    crossing.
+    """
+
+    def __init__(self) -> None:
+        self.index = 0
+        self.active = False
+        self.done = False
+        self.mode: str | None = None  # "out" or "back"
+        self.was_alive = True
+
+    def reset(self) -> None:
+        self.index = 0
+        self.active = False
+        self.done = False
+        self.mode = None
+        self.was_alive = True
+
+    @staticmethod
+    def _red_side(x: float, y: float) -> bool:
+        # The red floor includes the base/supply area north of y=11.4 and the
+        # road strip up to x~9.5.  The old y>11.4 => highland rule classified
+        # the supply run as highland, so a return never re-entered the tunnel
+        # and instead drove into the road humps.
+        return x <= 9.5 or (x < 10.8 and y > 12.9)
+
+    @staticmethod
+    def _high_side(x: float, y: float) -> bool:
+        return not TunnelPrelude._red_side(x, y)
+
+    @staticmethod
+    def _central_highland(x: float, y: float) -> bool:
+        # Central highland is not the red-side tunnel approach.  Treating it
+        # as red side made a revived sentry drive back towards (8.9, 11.35)
+        # and press against the own-outpost geometry for the rest of the match.
+        return 9.0 < x < 18.0 and 3.0 < y < 11.4
+
+    @staticmethod
+    def _goal_is_high(goal: tuple[float, float]) -> bool:
+        gx, gy = goal
+        return gx > 10.8 or gy < 10.8
+
+    def _route(self) -> list[tuple[float, float, bool]]:
+        return INBOUND_ROUTE if self.mode == "back" else ROUTE
+
+    def _start_for(self, sentry: dict[str, Any],
+                   goal: tuple[float, float]) -> str | None:
+        x, y = float(sentry["x"]), float(sentry["y"])
+        if self._central_highland(x, y):
+            return None
+        high_goal = self._goal_is_high(goal)
+        if self._red_side(x, y) and high_goal:
+            return "out"
+        if self._high_side(x, y) and not high_goal:
+            return "back"
+        return None
+
+    def step(self, sentry: dict[str, Any], goal: tuple[float, float] | None,
+             task_state: int) -> dict[str, Any] | None:
+        alive = bool(sentry.get("alive"))
+        if not alive:
+            self.was_alive = False
+            return None
+        if not self.was_alive:
+            self.reset()
+            self.was_alive = True
+        if goal is None:
+            return None
+
+        # A task change can reverse the desired crossing mid-route.  Drop the
+        # current leg rather than continuing the wrong way through a tunnel.
+        if self.active:
+            x, y = float(sentry["x"]), float(sentry["y"])
+            if self.mode == "out" and self.index == 0 and self._central_highland(x, y):
+                self.reset()
+            elif self.mode == "out" and not self._goal_is_high(goal):
+                self.reset()
+            elif self.mode == "back" and self._goal_is_high(goal):
+                self.reset()
+
+        # Re-arm after a completed crossing.  The old code stayed ``done``
+        # forever, which is why only the first highland entry used the tunnel.
+        if self.done:
+            # Re-arm on a goal-side change even if the robot drifted away from
+            # the nominal endpoint.  Requiring the exact side here was what
+            # left the old route active after one completed crossing.
+            if self.mode == "out" and not self._goal_is_high(goal):
+                self.reset()
+            elif self.mode == "back" and self._goal_is_high(goal):
+                self.reset()
+            else:
+                return None
+
+        if not self.active:
+            self.mode = self._start_for(sentry, goal)
+            if self.mode is None:
+                return None
+            self.active = True
+
+        route = self._route()
+        if self.index >= len(route):
+            self.done = True
+            self.active = False
+            return None
+        x, y, folded = route[self.index]
+        distance = math.hypot(x - sentry["x"], y - sentry["y"])
+        if distance <= 0.30:
+            self.index += 1
+            self.done = self.index >= len(route)
+            return {"move": [0.0, 0.0], "brake": True, "transform": folded}
+        if folded and float(sentry.get("transform_progress", 0.0) or 0.0) < 0.99:
+            return {"move": [0.0, 0.0], "brake": True, "transform": True}
+        return {
+            "move": [(x - sentry["x"]) / distance, (y - sentry["y"]) / distance],
+            "brake": True,
+            "transform": folded,
+        }

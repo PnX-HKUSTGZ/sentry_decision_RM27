@@ -14,6 +14,12 @@ namespace {
 constexpr double kOutpostMaxHp = 1000.0;
 // 高地范围点内的前哨站回血是硬优先级，压过基地的低血分数。
 constexpr double kAreaHealPriorityBonus = 10.0;
+// 已站在基地补给区且确有补弹需求时，必须留在这里完成兑换/领取；
+// 否则低弹分支会为了“继续占点”直接离开，ResourceController 来不及买弹。
+constexpr double kBaseRecoveryPriorityBonus = 10.0;
+// 低弹回城是硬需求，不能被“继续打敌方前哨”的 sticky 分数压住。
+// 20 分高于当前 outpost 候选的常规量级，保证低于 nav.low_ammo 就切回基地。
+constexpr double kLowAmmoReturnPriorityBonus = 20.0;
 constexpr Duration kNavigateTimeout{30000};
 
 std::string point_name(std::string_view name) {
@@ -214,7 +220,7 @@ double UtilityTaskPolicy::score_navigate(const WorldState& world, const Context&
   if (point == point_name(points2027::kOwnBaseSupply)) {
     value = 2.2 * ammo_need + 1.0 * hp_need;
     if (up.self_ammo < low_ammo) {
-      value += 4.0;  // 低弹时，回基地本身比继续交战更重要
+      value += 4.0 + kLowAmmoReturnPriorityBonus;
     }
   } else if (point == point_name(points2027::kOwnOutpostBuff)) {
     if (context.own_full && context.own_alive) {
@@ -432,9 +438,27 @@ void UtilityTaskPolicy::add_heal_candidates(const WorldState& world, const Conte
   const bool low_ammo =
       static_cast<double>(world.upstream.self_ammo) < config_.number("nav.low_ammo").value_or(50.0);
   const std::string base(point_name(points2027::kOwnBaseSupply));
-  if (valid_point(base) && (need_heal || free_supply_ammo_pending(world))) {
+  const bool free_pending = free_supply_ammo_pending(world);
+  const bool at_base = at_point(world, base, 0.5);
+  // Once the sentry has come to the supply point for ammo, it should also
+  // finish its heal before leaving.  Without `base_damaged` a low-ammo trip
+  // could buy/free-claim ammo, clear `low_ammo`, and immediately leave at
+  // partial HP because the old Heal trigger only looked at retreat_hp.
+  const bool base_damaged = at_base && hp_not_full;
+  // Low ammo is also a reason to return to the base supply, even when HP
+  // is full and no free supply grant is pending.  The ResourceController
+  // purchases locally once the sentry is standing in the exchange zone.
+  if (valid_point(base) && (need_heal || low_ammo || free_pending || base_damaged)) {
     TaskCall call{"Heal", HealParams{base, true}, Duration{0}};
-    out->push_back(Candidate{call, score_heal(world, context, base, call), "heal " + base});
+    double score = score_heal(world, context, base, call);
+    const double reserve = config_.number("resource.reserve_coins").value_or(0.0);
+    const bool can_buy_local = static_cast<double>(world.upstream.coins) > reserve;
+    // 已经在基地补给区时，Heal 不只是回血，也是“等待免费批次/本地兑换”
+    // 的驻留任务。给它硬优先级，避免低弹时又选中敌方阵地导航而离开。
+    if (at_base && (free_pending || (low_ammo && can_buy_local) || base_damaged)) {
+      score += kBaseRecoveryPriorityBonus;
+    }
+    out->push_back(Candidate{call, score, "heal " + base});
   }
 
   // 前哨站只回血、不补弹；低弹时必须回基地，避免为了回血错过补弹。
