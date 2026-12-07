@@ -1,7 +1,6 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
-
 #include <optional>
 #include <set>
 #include <string>
@@ -130,7 +129,9 @@ class ArenaNavigationSink : public sentry_decision::NavigationSink {
   void cancel_goal() override;
   NavState status() const override;
 
-  const std::optional<Point2D>& goal() const { return goal_; }
+  const std::optional<Point2D>& goal() const {
+    return goal_;
+  }
 
  private:
   Point2D pose_{};

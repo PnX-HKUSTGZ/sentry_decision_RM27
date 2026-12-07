@@ -1,9 +1,8 @@
-#include <nlohmann/json.hpp>
-
 #include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 
@@ -29,8 +28,8 @@ using sentry_decision::TimePoint;
 class StderrSink : public sentry_decision::LogSink {
  public:
   void write(const sentry_decision::LogRecord& record) override {
-    std::cerr << "[" << sentry_decision::to_string(record.level) << "] [" << record.tag
-              << "] " << record.message << std::endl;
+    std::cerr << "[" << sentry_decision::to_string(record.level) << "] [" << record.tag << "] "
+              << record.message << std::endl;
   }
 };
 
@@ -76,13 +75,15 @@ class Bridge {
   }
 
   json step(const json& request) {
-    const sentry_arena::ArenaObservation observation = sentry_arena::parse_observation(request.at("obs"));
+    const sentry_arena::ArenaObservation observation =
+        sentry_arena::parse_observation(request.at("obs"));
     const TimePoint now = sentry_arena::time_point(observation.time);
 
     referee_.observe(observation);
     upstream_.set(referee_.upstream(observation, now));
     odometry_.set(observation, now);
-    navigation_.set_pose(sentry_decision::Point2D{observation.self.x, observation.self.y, 0.0}, now);
+    navigation_.set_pose(sentry_decision::Point2D{observation.self.x, observation.self.y, 0.0},
+                         now);
 
     const json nav = request.value("nav", json::object());
     navigation_.set_feedback(nav.value("reached", false), nav.value("failed", false));
@@ -101,10 +102,8 @@ class Bridge {
     }
     if (const auto result = runner_->take_resource_result(); result.has_value()) {
       last_result = {
-          {"task", result->task},
-          {"status", static_cast<int>(result->status)},
-          {"reason", result->reason},
-          {"elapsed_ms", result->elapsed.count()},
+          {"task", result->task},     {"status", static_cast<int>(result->status)},
+          {"reason", result->reason}, {"elapsed_ms", result->elapsed.count()},
           {"resource", true},
       };
     }
@@ -140,9 +139,9 @@ class Bridge {
     response["now"] = observation.time;
     response["task_state"] = static_cast<int>(safe.output.task_state);
     response["nav_action"] = nav_action;
-    response["nav_goal"] = safe.output.nav_goal.has_value()
-                               ? json{{"x", safe.output.nav_goal->x}, {"y", safe.output.nav_goal->y}}
-                               : json(nullptr);
+    response["nav_goal"] = safe.output.nav_goal.has_value() ? json{{"x", safe.output.nav_goal->x},
+                                                                   {"y", safe.output.nav_goal->y}}
+                                                            : json(nullptr);
     response["actions"] = json::array();
     for (const auto& action : actions) {
       response["actions"].push_back({
