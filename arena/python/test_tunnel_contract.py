@@ -47,6 +47,16 @@ class TunnelContractTest(unittest.TestCase):
         self.assertAlmostEqual(x, 8.99, places=1)
         self.assertAlmostEqual(y, 11.49, places=1)
 
+    def test_weak_base_center_goal_stays_on_red_side(self) -> None:
+        # The respawn/weak-base goal has low y but is west of the red-side
+        # boundary.  It must not be mistaken for a highland goal.
+        prelude = TunnelPrelude()
+        action = prelude.step(
+            {"x": 5.4, "y": 13.3, "alive": True, "transform_progress": 1.0},
+            (1.55, 6.15), 5)
+        self.assertIsNone(action)
+        self.assertFalse(prelude.active)
+
     def test_outbound_then_return_then_outbound_again(self) -> None:
         prelude = TunnelPrelude()
         x, y = _follow(prelude, (8.90, 11.35), (12.0, 4.0))

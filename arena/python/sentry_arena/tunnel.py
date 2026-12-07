@@ -74,7 +74,11 @@ class TunnelPrelude:
     @staticmethod
     def _goal_is_high(goal: tuple[float, float]) -> bool:
         gx, gy = goal
-        return gx > 10.8 or gy < 10.8
+        # Only east/north goals are high-side.  The red base/spawn is west of
+        # x=9.5 and also has low y, so a plain ``gy < 10.8`` misclassified the
+        # weak-base return goal as highland and sent the sentry into the outbound
+        # tunnel instead of healing at base.
+        return gx > 10.8 or (gx > 9.5 and gy < 10.8)
 
     def _route(self) -> list[tuple[float, float, bool]]:
         return INBOUND_ROUTE if self.mode == "back" else ROUTE

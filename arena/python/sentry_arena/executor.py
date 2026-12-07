@@ -157,6 +157,18 @@ class Executor:
             gap = math.hypot(dx, dy)
             if gap <= max(0.20, self.arrive_radius):
                 return {"move": [0.0, 0.0], "brake": True}, False, False
+            # The direct line from the central deck to the staging point can
+            # cross the rune/wall.  Use the arena waypoint graph when it is
+            # available instead of pressing straight into the obstacle.
+            arena = obs.get("arena")
+            if arena:
+                move = self.sdk.navigate(sentry, moving_goal, arena)
+                action: dict[str, Any] = {"move": [move[0] * self.speed,
+                                                   move[1] * self.speed]}
+                heading = getattr(move, "heading", None)
+                if heading is not None:
+                    action["heading"] = heading
+                return action, False, False
             return ({"move": [dx / gap, dy / gap], "brake": True}, False, False)
 
         tunnel_action = self.tunnel.step(
@@ -190,7 +202,8 @@ class Executor:
                 return {}, True, False
             return {}, False, False
 
-        if self.drive_fn is not None:
+        use_arena_router = int(decision.get("task_state", 0)) == 5 and obs.get("arena")
+        if self.drive_fn is not None and not use_arena_router:
             fields = self.drive_fn(sentry, moving_goal, obs, self.stuck_memory,
                                    tolerance=self.arrive_radius)
             move = fields.get("move", (0.0, 0.0))
@@ -200,6 +213,12 @@ class Executor:
                     action[key] = fields[key]
             if "power" in action:
                 action["power"] = min(float(action["power"]), float(sentry.get("power_limit", 45)))
+        elif use_arena_router:
+            move = self.sdk.navigate(sentry, moving_goal, obs["arena"])
+            action = {"move": [move[0] * self.speed, move[1] * self.speed]}
+            heading = getattr(move, "heading", None)
+            if heading is not None:
+                action["heading"] = heading
             memory = self.stuck_memory.get(str(sentry["slot"]), {})
             if math.hypot(move[0], move[1]) < 0.01 and distance > self.arrive_radius:
                 if now < self.zero_until:
@@ -207,9 +226,12 @@ class Executor:
                                        self.zero_escape[1] * self.speed],
                              "heading": self.zero_heading, "power": min(200.0, float(sentry.get("power_limit", 45)))}, False, True)
                 # A robot pinned against a wall often gets no route at all.
-                # Drive toward the field centre for a moment instead of backing
-                # further into the wall.
-                angle = math.atan2(7.5 - sentry["y"], 14.0 - sentry["x"]) + self.zero_sign * 0.4
+                # Escape toward the current goal, with a small alternating
+                # offset to slide along the obstacle.  The old field-centre
+                # target drove a resurrected sentry east, away from the red
+                # base, and it never reached the heal zone.
+                angle = math.atan2(moving_goal[1] - sentry["y"],
+                                   moving_goal[0] - sentry["x"]) + self.zero_sign * 0.5
                 self.zero_sign *= -1.0
                 self.zero_escape = (math.cos(angle), math.sin(angle))
                 self.zero_heading = angle
