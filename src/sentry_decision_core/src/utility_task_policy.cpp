@@ -247,7 +247,9 @@ UtilityTaskPolicy::Context UtilityTaskPolicy::make_context(const WorldState& wor
   }
 
   context.own_attack = 0.0;
-  if (up.our_outpost_owner == OutpostOwner::kEnemy && context.own_alive) {
+  // 己方前哨不再完全由我方控制（无论归属是否已经翻转）都需要回防/争夺；
+  // 只按 owner 判断会漏掉「仍归我方、但已掉到临时控制」的情况。
+  if (context.own_alive && (up.our_outpost_owner == OutpostOwner::kEnemy || !context.own_full)) {
     context.own_attack = 1.0;
     if (context.own_temp) {
       context.own_attack += 0.5;

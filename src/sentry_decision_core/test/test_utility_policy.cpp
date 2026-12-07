@@ -48,6 +48,22 @@ PolicyConfig make_config() {
   return config;
 }
 
+// 生产 profile 的进攻性参数；用于覆盖「临时控制」等新增行为。
+PolicyConfig make_aggressive_config() {
+  PolicyConfig config = make_config();
+  config.numbers["utility.outpost_attack_after_s"] = 180.0;
+  config.numbers["utility.outpost_early_penalty"] = 4.0;
+  config.numbers["utility.outpost_calm_bonus"] = 1.0;
+  config.numbers["utility.outpost_low_hp_bonus"] = 2.0;
+  config.numbers["utility.outpost_low_hp_ratio"] = 0.35;
+  config.numbers["utility.advantage_prior"] = 0.25;
+  config.numbers["utility.advantage_base_weight"] = 0.35;
+  config.numbers["utility.advantage_outpost_weight"] = 0.35;
+  config.numbers["utility.advantage_control_weight"] = 0.15;
+  config.numbers["utility.reposition_penalty"] = 3.0;
+  return config;
+}
+
 WorldState make_world(double x = 0.0, double y = 0.0) {
   WorldState world;
   world.self.valid = true;
@@ -114,6 +130,28 @@ void test_own_risk_overrides_enemy_attack_from_far() {
   world.our_outpost_trend.under_attack = true;
 
   const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task != "Outpost");
+  if (plan.call->task == "Navigate") {
+    CHECK(target_of(plan).rfind("own_", 0) == 0);
+  }
+}
+
+void test_temp_own_control_counts_as_defense() {
+  const PolicyConfig config = make_aggressive_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方高地
+  world.upstream.our_outpost_hp = 200;
+  world.upstream.our_outpost_control = OutpostControl::kOwnTemporary;
+  world.our_outpost_trend.under_attack = false;  // 只靠临时控制，不依赖 1.5 s 受击窗口
+  world.upstream.enemy_outpost_control = OutpostControl::kOwnTemporary;
+
+  TaskSnapshot active;
+  active.task = "Outpost";
+  active.status = TaskStatus::kRunning;
+  active.call = TaskCall{"Outpost", OutpostParams{Side::kEnemy}, Duration{0}};
+
+  const TaskPlan plan = policy.decide(world, active, HistoryView{});
   CHECK(plan.call.has_value());
   CHECK(plan.call->task != "Outpost");
   if (plan.call->task == "Navigate") {
@@ -519,6 +557,7 @@ int main() {
   test_dead_respawns();
   test_own_risk_does_not_overextend();
   test_own_risk_overrides_enemy_attack_from_far();
+  test_temp_own_control_counts_as_defense();
   test_own_highland_does_not_hop_to_other_highland();
   test_invalid_own_buff_moves_to_highland();
   test_active_heal_is_not_preempted_before_full();
