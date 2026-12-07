@@ -2,8 +2,11 @@
 # Navigation uses sdk.navigate; aiming uses sdk.aim_at/aim_pitch/intercept/can_fire.
 from __future__ import annotations
 
+import copy
 import math
 from typing import Any
+
+from .tunnel import TunnelPrelude
 
 
 class Executor:
@@ -18,12 +21,26 @@ class Executor:
         self.last_posture = "move"
         self.last_posture_time = -1e9
         self.last_local_target = 0
-        self.last_remote_count = 0
         self.reached_reported = False
         self.zero_until = -1.0
         self.zero_sign = 1.0
         self.zero_escape = (0.0, 0.0)
         self.zero_heading = 0.0
+        self.tunnel = TunnelPrelude()
+        self.outpost_rotation: dict[str, tuple[float, float]] = {}
+        # The engine's 17 mm projectile and the gimbal slew both add latency
+        # beyond the raw centre-to-centre flight time.  A small over-lead is
+        # intentional: the previous 1.0x lead still landed behind the plate
+        # at the opposite standing point.
+        self.outpost_lead_scale = 1.35
+        self.outpost_lead_latency_s = 0.06
+        # 小陀螺: the chassis can hold its ground and spin the armour while
+        # the gimbal keeps the world-space aim.  The physics settles near
+        # 6.5 rad/s at this request (yaw torque/inertia limited), versus
+        # ~5.45 rad/s when asking for 6.0.
+        self.spin_yaw_rate = 10.0
+        self.highland_exit_stage: tuple[float, float] | None = None
+        self.highland_exit_ready = False
 
     def _goal(self, decision: dict[str, Any]) -> tuple[float, float] | None:
         goal = decision.get("nav_goal")
@@ -46,8 +63,79 @@ class Executor:
             return None
         return float(base["x"]), float(base["y"])
 
+    def _highland_exit_goal(self, sentry: dict[str, Any], obs: dict[str, Any],
+                           goal: tuple[float, float] | None) -> tuple[float, float] | None:
+        """On the central deck, stage at the own outpost buff before returning.
+
+        A revived sentry can land south of the central rune with a home-base
+        Heal goal.  The generic baseline router then oscillates against the
+        rune instead of reaching the left highland mouth.  Move to the own
+        outpost buff first; once there the tunnel adapter takes over.
+        """
+        if goal is None or not sentry.get("alive"):
+            self.highland_exit_stage = None
+            self.highland_exit_ready = False
+            return goal
+        team = obs["team"]
+        base = obs["bases"][team]
+        outpost = obs.get("outposts", {}).get(team, {})
+        home_target = (math.hypot(goal[0] - base["x"], goal[1] - base["y"]) <= 7.5
+                       or (outpost and math.hypot(goal[0] - float(outpost.get("x", 0.0)),
+                                                 goal[1] - float(outpost.get("y", 0.0))) <= 3.0))
+        if not home_target:
+            self.highland_exit_stage = None
+            self.highland_exit_ready = False
+            return goal
+        x, y = float(sentry["x"]), float(sentry["y"])
+        local_x = x if team == "red" else 28.0 - x
+        local_y = y if team == "red" else 15.0 - y
+        stage = (11.461, 11.334) if team == "red" else (28.0 - 11.461, 15.0 - 11.334)
+        # Once the staging point is reached, keep returning the real goal so
+        # the tunnel adapter can take over without re-triggering this detour
+        # while it drives north through y=9.7..11.
+        if self.highland_exit_ready:
+            if local_x < 10.8 and local_y > 10.8:
+                self.highland_exit_ready = False
+            elif local_y < 9.5 and math.hypot(stage[0] - x, stage[1] - y) > 1.0:
+                # Knocked back south after clearing the buff: stage again
+                # instead of driving straight into the central rune.
+                self.highland_exit_ready = False
+            else:
+                return goal
+        if self.highland_exit_stage is not None:
+            if math.hypot(stage[0] - x, stage[1] - y) <= 0.45:
+                self.highland_exit_stage = None
+                self.highland_exit_ready = True
+                return goal
+            return self.highland_exit_stage
+        # The central highland south of the rune is the failed-return region.
+        if not (10.8 < local_x < 18.0 and 4.0 < local_y < 10.8):
+            return goal
+        if math.hypot(stage[0] - x, stage[1] - y) <= 0.45:
+            self.highland_exit_ready = True
+            return goal
+        self.highland_exit_stage = stage
+        return stage
+
     def _navigation(self, sentry: dict[str, Any], obs: dict[str, Any], decision: dict[str, Any],
                     now: float) -> tuple[dict[str, Any], bool, bool]:
+        # Dead ticks usually have no nav_goal, so TunnelPrelude.step() never
+        # sees was_alive=False.  Reset it here explicitly; otherwise a stale
+        # completed outbound crossing can leave the revived sentry on the
+        # normal drive path and it oscillates around the central deck.
+        if not sentry.get("alive"):
+            self.tunnel.reset()
+            self.highland_exit_stage = None
+            self.highland_exit_ready = False
+        # The real ROS layer cancels Nav2 on nav_action=cancel.  The Arena
+        # adapter must mirror that even if a stale nav_goal is still present
+        # in the decision payload; otherwise baseline movement or an old goal
+        # would keep driving after the strategy has cancelled it.
+        if decision.get("nav_action") == "cancel":
+            self.last_goal = None
+            self.reached_reported = False
+            return {"move": [0.0, 0.0], "brake": True}, False, False
+
         goal = self._goal(decision)
         if goal is None:
             self.last_goal = None
@@ -55,10 +143,45 @@ class Executor:
             return {}, False, False
 
         weak_goal = self._weak_base_goal(sentry, obs, goal, decision)
-        moving_goal = weak_goal or goal
+        moving_goal = self._highland_exit_goal(sentry, obs, weak_goal or goal)
         if self.last_goal != moving_goal:
             self.last_goal = moving_goal
             self.reached_reported = False
+
+        # The baseline router tends to arc around the central rune and can
+        # drive away from the western staging point.  This short leg is clear
+        # ground, so drive it directly; the tunnel adapter handles the rest.
+        if self.highland_exit_stage is not None and moving_goal == self.highland_exit_stage:
+            dx = moving_goal[0] - sentry["x"]
+            dy = moving_goal[1] - sentry["y"]
+            gap = math.hypot(dx, dy)
+            if gap <= max(0.20, self.arrive_radius):
+                return {"move": [0.0, 0.0], "brake": True}, False, False
+            return ({"move": [dx / gap, dy / gap], "brake": True}, False, False)
+
+        tunnel_action = self.tunnel.step(
+            sentry, moving_goal, int(decision.get("task_state", 0))
+        )
+        if tunnel_action is not None:
+            # The tunnel prelude normally emits a direct vector.  From the
+            # base/supply area that vector points through the supply boundary
+            # and the sentry pins there after buying ammo.  Use the teammate
+            # router for the first approach leg, then let the tunnel take over
+            # near the mouth.
+            route = self.tunnel._route()
+            if self.tunnel.active and self.tunnel.index == 0 and route:
+                wx, wy, _ = route[0]
+                if math.hypot(wx - sentry["x"], wy - sentry["y"]) > 0.9                         and self.drive_fn is not None:
+                    fields = self.drive_fn(sentry, (wx, wy), obs, self.stuck_memory,
+                                           tolerance=0.20)
+                    move = fields.get("move", (0.0, 0.0))
+                    action: dict[str, Any] = {"move": [move[0] * self.speed,
+                                                       move[1] * self.speed]}
+                    for key in ("heading", "power"):
+                        if key in fields:
+                            action[key] = fields[key]
+                    return action, False, False
+            return tunnel_action, False, False
 
         distance = math.hypot(moving_goal[0] - sentry["x"], moving_goal[1] - sentry["y"])
         if weak_goal is None and distance <= self.arrive_radius:
@@ -94,7 +217,15 @@ class Executor:
                 return ({"move": [self.zero_escape[0] * self.speed,
                                    self.zero_escape[1] * self.speed],
                          "heading": self.zero_heading, "power": min(200.0, float(sentry.get("power_limit", 45)))}, False, True)
-            failed = weak_goal is None and now < memory.get("until", -1)
+            # The baseline's stuck memory can fire while the sentry is still
+            # moving the last metre into the supply zone.  Do not abort a
+            # recovery task that close to its goal; the unstick branch above
+            # still gets a chance to drive it in.  A Heal task is never
+            # aborted by this transient flag, otherwise it can oscillate
+            # Heal/None at low HP instead of driving home.
+            recovery = int(decision.get("task_state", 0)) == 5
+            failed = (weak_goal is None and not recovery
+                      and now < memory.get("until", -1) and distance > 1.5)
             return action, False, failed
 
         # Fallback for runs without a baseline teammate module.
@@ -118,6 +249,43 @@ class Executor:
             return dict(nearest)
         return None
 
+    def _lead_outpost(self, sentry: dict[str, Any], obs: dict[str, Any],
+                      target: dict[str, Any]) -> dict[str, Any]:
+        """Lead the rotating outpost plates by their angular velocity.
+
+        A 17 mm round takes ~0.2 s to cover 5 m; the outpost turns at up to
+        ~2.5 rad/s, so the plate moves about one plate-width during flight.
+        Aiming at the current plate is therefore a near-guaranteed miss at
+        the opposite standing point.
+        """
+        if target.get("kind") != "outpost" or target.get("rotation_stopped"):
+            return target
+        try:
+            now = float(obs.get("time", 0.0))
+            rotation = float(target.get("rotation", 0.0))
+            key = str(target.get("owner") or target.get("id") or "outpost")
+            previous = self.outpost_rotation.get(key)
+            self.outpost_rotation[key] = (now, rotation)
+            if previous is None or now <= previous[0]:
+                return target
+            omega = ((rotation - previous[1] + math.pi) % (2.0 * math.pi) - math.pi) / (now - previous[0])
+            if abs(omega) < 0.05:
+                return target
+            distance = math.hypot(float(target["x"]) - sentry["x"], float(target["y"]) - sentry["y"])
+            speed = float(self.sdk.muzzle_speed(sentry) or 24.6)
+            flight_time = distance / speed * self.outpost_lead_scale + self.outpost_lead_latency_s
+            angle = omega * flight_time
+            lead = copy.deepcopy(target)
+            cx, cy = float(lead["x"]), float(lead["y"])
+            ca, sa = math.cos(angle), math.sin(angle)
+            for plate in lead.get("armor_plates") or []:
+                px, py, pz = plate["center"]
+                dx, dy = px - cx, py - cy
+                plate["center"] = [cx + dx * ca - dy * sa, cy + dx * sa + dy * ca, pz]
+            return lead
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            return target
+
     def _aim_and_fire(self, sentry: dict[str, Any], obs: dict[str, Any],
                       decision: dict[str, Any]) -> dict[str, Any]:
         if not sentry.get("alive"):
@@ -125,6 +293,7 @@ class Executor:
         target = self._target(sentry, obs, decision)
         if target is None:
             return {}
+        target = self._lead_outpost(sentry, obs, target)
         try:
             lead = self.sdk.intercept(sentry, target) if target.get("vx") is not None or target.get("vy") is not None else target
             aim = self.sdk.aim_at(sentry, lead)
@@ -132,8 +301,22 @@ class Executor:
             reachable = self.sdk.ballistic_reachable(sentry, lead)
         except Exception:
             return {}
-        action: dict[str, Any] = {"aim": aim, "pitch": pitch}
-        if reachable and self.sdk.can_fire(sentry):
+        # Mirror the baseline sentry's heat reserve: do not spend the last
+        # two 17 mm rounds, otherwise the barrel overheats and the sentry
+        # stops firing just as it reaches the structure.
+        heat = float(sentry.get("heat", 0.0) or 0.0)
+        max_heat = float(sentry.get("max_heat", 0.0) or 0.0)
+        # Do not fire while the gimbal is still slewing.  At 4-5 m the
+        # angular error translates into a miss, while at 2 m it still hits;
+        # this is the same alignment gate the baseline sentry uses.
+        gap = self.sdk.distance(sentry, target)
+        cone = max(0.004, min(0.05, 0.055 / max(0.5, gap)))
+        actual_aim = float(sentry.get("aim", 0.0) or 0.0)
+        actual_pitch = float(sentry.get("pitch", 0.0) or 0.0)
+        aim_error = abs((aim - actual_aim + math.pi) % (2.0 * math.pi) - math.pi)
+        aligned = aim_error < cone and abs(pitch - actual_pitch) < cone
+        action: dict[str, Any] = {"aim": aim, "pitch": pitch, "fire": False}
+        if reachable and aligned and self.sdk.can_fire(sentry) and heat + 20.0 <= max_heat:
             action["fire"] = True
         return action
 
@@ -162,16 +345,48 @@ class Executor:
                 if amount >= 10:
                     merged["buy_ammo"] = {"amount": amount, "remote": False}
             elif kind == 4:
-                if target > self.last_remote_count:
-                    self.last_remote_count = target
-                    merged["buy_ammo"] = {"amount": 100, "remote": True}
+                # The current strategy has no remote ammunition exchange.
+                # Do not synthesize one here: a remote buy costs 150 team
+                # coins and arrives 6 s later, which is a strategic decision.
+                continue
             elif kind == 2:
                 pass
             elif kind == 3:
                 merged["revive"] = True
             elif kind == 5:
-                merged["remote_heal"] = True
+                # Remote heal is likewise a strategic economy decision and is
+                # not part of the current strategy layer.
+                continue
         return merged
+
+    def _fire_allowed(self, decision: dict[str, Any]) -> bool:
+        """Only Outpost and Scan may spend ammunition.
+
+        Navigation/Heal tasks still need the gimbal for vision and defence,
+        but the baseline fire flag must not empty the magazine while the
+        sentry is moving or recovering.
+        """
+        task = (decision.get("task") or {}).get("id")
+        if task:
+            return str(task) in ("Outpost", "Scan")
+        return int(decision.get("task_state", -1)) in (2, 3)
+
+    def _spin(self, sentry: dict[str, Any], action: dict[str, Any]) -> None:
+        """Spin the hull whenever the sentry is standing still.
+
+        Navigation and tunnel legs keep their normal move vector.  At a hold
+        point, Outpost anchor or supply wait, the chassis has no translation;
+        rotating the armour there costs no route progress and makes repeated
+        hits land on different plates.  ``yaw_rate`` takes priority over
+        ``heading`` in the engine, and the world-space gimbal aim is preserved.
+        """
+        if not sentry.get("alive") or action.get("transform") is True:
+            return
+        move = action.get("move") or [0.0, 0.0]
+        if math.hypot(float(move[0]), float(move[1])) > 0.05:
+            return
+        action.pop("heading", None)
+        action["yaw_rate"] = self.spin_yaw_rate
 
     def act(self, obs: dict[str, Any], decision: dict[str, Any],
             baseline_action: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, bool]]:
@@ -180,9 +395,16 @@ class Executor:
         nav_action, reached, failed = self._navigation(sentry, obs, decision, now)
 
         if baseline_action is not None:
-            # The baseline supplies combat aim/fire/posture; the decision layer
-            # only overrides the navigation goal when it has one.
-            action = dict(baseline_action)
+            # The baseline is only a combat provider for the Arena sentry.
+            # Never allow its own buy_ammo / revive / remote_heal or movement
+            # to leak into our strategy: those decisions belong to the C++
+            # strategy layer.  In particular baseline's remote ammo purchase
+            # was showing up as an unexplained +100 rounds on the highland.
+            action = {
+                key: baseline_action[key]
+                for key in ("aim", "pitch", "fire")
+                if key in baseline_action
+            }
             if "move" in nav_action:
                 action["move"] = nav_action["move"]
                 if "heading" in nav_action:
@@ -191,7 +413,30 @@ class Executor:
                     action.pop("heading", None)
                 if "power" in nav_action:
                     action["power"] = nav_action["power"]
+                if "transform" in nav_action:
+                    action["transform"] = nav_action["transform"]
+                if "brake" in nav_action:
+                    action["brake"] = nav_action["brake"]
+            else:
+                # No nav_goal means the core's NavGoalTracker cancels the
+                # goal.  The real ROS action layer therefore stops Nav2;
+                # baseline movement must not leak into an Arena action.
+                action["move"] = [0.0, 0.0]
+                action["brake"] = True
+                action.pop("heading", None)
+            # The baseline sentry weapon only targets enemies.  For an
+            # Outpost task the decision layer must aim/fire at the structure
+            # explicitly; otherwise the sentry drives to the outpost and
+            # never shoots it.
+            if decision.get("task_state") == 3:
+                action.update(self._aim_and_fire(sentry, obs, decision))
+            # Posture is a strategy decision too.  Do not let the baseline's
+            # own stance override decision.posture.
+            action.update(self._posture(sentry, decision, now))
             action.update(self._actions(decision))
+            if not self._fire_allowed(decision):
+                action["fire"] = False
+            self._spin(sentry, action)
             return action, {"reached": reached, "failed": failed}
 
         action: dict[str, Any] = {}
@@ -199,7 +444,10 @@ class Executor:
         action.update(self._aim_and_fire(sentry, obs, decision))
         action.update(self._posture(sentry, decision, now))
         action.update(self._actions(decision))
+        if not self._fire_allowed(decision):
+            action["fire"] = False
 
         if "move" not in action:
             action["move"] = [0.0, 0.0]
+        self._spin(sentry, action)
         return action, {"reached": reached, "failed": failed}

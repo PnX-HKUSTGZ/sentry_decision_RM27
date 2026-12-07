@@ -106,6 +106,24 @@ void test_heal_ammo_timeout() {
   CHECK(out.detail == "基地补给区免费发弹 5 s 内未到账");
 }
 
+void test_heal_ignores_nav_failure_just_outside_zone() {
+  const PolicyConfig config = make_config();
+  HealTask task(config, 400, Duration{420000});
+  const TimePoint now{};
+  task.start(heal_call("own_base_supply"), now);
+
+  WorldState near = make_world(1.0, 0.0, 200);
+  near.nav.failed = true;
+  TaskOutput out = task.tick(near, now);
+  CHECK(out.status == TaskStatus::kRunning);
+
+  WorldState far = make_world(3.0, 0.0, 200);
+  far.nav.failed = true;
+  TaskOutput still_going = task.tick(far, now + Duration{100});
+  // Base recovery is never abandoned on a transient adapter stuck flag.
+  CHECK(still_going.status == TaskStatus::kRunning);
+}
+
 void test_heal_outpost_requires_full_control() {
   const PolicyConfig config = make_config();
   HealTask task(config, 400, Duration{420000});
@@ -271,6 +289,7 @@ int main() {
   test_heal_navigates_and_waits_for_ammo();
   test_heal_ammo_timeout();
   test_heal_ammo_window_resets_after_leaving();
+  test_heal_ignores_nav_failure_just_outside_zone();
   test_heal_outpost_requires_full_control();
   test_heal_enemy_outpost_requires_full_control();
   test_heal_outpost_rejects_destroyed_building();

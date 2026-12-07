@@ -21,11 +21,17 @@ class BridgeClient:
         binary: Path | None = None,
         config: Path | None = None,
         cwd: Path | None = None,
+        stderr_log: Path | None = None,
     ) -> None:
         self.binary = Path(binary) if binary else REPO / "arena/build/sentry_arena_bridge"
         self.config = Path(config) if config else REPO / "config/profiles_arena_utility.yaml"
         self.cwd = Path(cwd) if cwd else REPO
         self.stderr = deque(maxlen=200)
+        self.stderr_log = Path(stderr_log) if stderr_log else None
+        self._stderr_file = None
+        if self.stderr_log is not None:
+            self.stderr_log.parent.mkdir(parents=True, exist_ok=True)
+            self._stderr_file = self.stderr_log.open("w", encoding="utf-8")
         self.process = subprocess.Popen(
             [str(self.binary), "--config", str(self.config)],
             cwd=str(self.cwd),
@@ -48,7 +54,11 @@ class BridgeClient:
     def _drain_stderr(self) -> None:
         assert self.process.stderr
         for line in self.process.stderr:
-            self.stderr.append(line.rstrip())
+            text = line.rstrip()
+            self.stderr.append(text)
+            if self._stderr_file is not None:
+                self._stderr_file.write(text + "\n")
+                self._stderr_file.flush()
 
     def tail_stderr(self, lines: int = 10) -> str:
         return " | ".join(list(self.stderr)[-lines:])
@@ -93,6 +103,9 @@ class BridgeClient:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait(timeout=3)
+        if self._stderr_file is not None:
+            self._stderr_file.close()
+            self._stderr_file = None
 
     def __enter__(self) -> "BridgeClient":
         return self

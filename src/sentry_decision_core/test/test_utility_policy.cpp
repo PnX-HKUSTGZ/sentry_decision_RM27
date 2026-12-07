@@ -385,11 +385,70 @@ void test_destroyed_enemy_outpost_is_contested() {
   CHECK(target == "enemy_outpost_side" || target == "enemy_outpost_opposite");
 }
 
-void test_full_hp_at_base_does_not_select_empty_heal() {
+void test_low_ammo_overrides_enemy_outpost_attack() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方高地
+  world.upstream.enemy_outpost_control = OutpostControl::kOwnTemporary;
+  world.upstream.self_ammo = 0;
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Navigate");
+  CHECK(target_of(plan) == "own_base_supply");
+}
+
+void test_damaged_at_base_heals_after_ammo() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(0.0, 0.0);
+  world.upstream.self_hp = 200;
+  world.upstream.self_ammo = 200;
+  world.upstream.coins = 500;
+  world.upstream.game_time_remaining = 420;  // 无免费批次
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Heal");
+  CHECK(target_of(plan) == "own_base_supply");
+}
+
+void test_low_ammo_at_base_stays_for_local_exchange() {
   const PolicyConfig config = make_config();
   UtilityTaskPolicy policy(config);
   WorldState world = make_world(0.0, 0.0);
   world.upstream.self_ammo = 10;
+  world.upstream.coins = 500;
+  world.upstream.game_time_remaining = 420;  // 无免费批次，本地兑换
+  world.supply_claimed_minutes = 0;
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Heal");
+  CHECK(target_of(plan) == "own_base_supply");
+}
+
+void test_free_batch_at_base_stays_for_supply() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(0.0, 0.0);
+  world.upstream.self_ammo = 200;
+  world.upstream.coins = 500;
+  world.upstream.game_time_remaining = 330;  // elapsed 90 s -> 免费批次
+  world.supply_claimed_minutes = 0;
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Heal");
+  CHECK(target_of(plan) == "own_base_supply");
+}
+
+void test_full_hp_at_base_without_ammo_need_does_not_select_heal() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(0.0, 0.0);
+  world.upstream.self_ammo = 200;
+  world.upstream.coins = 500;
   world.upstream.game_time_remaining = 420;  // 无免费批次
   world.supply_claimed_minutes = 0;
 
@@ -430,6 +489,7 @@ int main() {
   test_invalid_own_buff_moves_to_highland();
   test_active_heal_is_not_preempted_before_full();
   test_low_ammo_returns_to_base();
+  test_low_ammo_overrides_enemy_outpost_attack();
   test_low_hp_after_respawn_heals_at_base();
   test_low_hp_on_own_highland_heals_at_own_outpost_buff();
   test_own_area_without_center_heals_at_own_outpost_buff();
@@ -445,7 +505,10 @@ int main() {
   test_front_prefers_highland_when_capture_needed();
   test_front_finishes_low_hp_outpost();
   test_destroyed_enemy_outpost_is_contested();
-  test_full_hp_at_base_does_not_select_empty_heal();
+  test_damaged_at_base_heals_after_ammo();
+  test_low_ammo_at_base_stays_for_local_exchange();
+  test_free_batch_at_base_stays_for_supply();
+  test_full_hp_at_base_without_ammo_need_does_not_select_heal();
   test_no_navigate_churn_at_destination();
   test_owned_outpost_is_not_attacked();
 

@@ -2,18 +2,17 @@
 # 由 arena/python/sentry_arena/calibrate_map.py 生成，勿手改。
 # 源：config/maps/RMUC27.yaml
 # 变换：arena_x = x + 14.0667，arena_y = 9.2417 - y（y 轴反射）。
-# 参考点残差 <= 0.64 m；5 个结构点均落在对应 Arena zone 内。
 frame_id: map
 points:
   own_base_supply: [1.697, 12.592, -0.000, 0.500]
-  own_fort: [6.697, 7.592, -0.000, 0.500]
-  enemy_fort: [21.487, 7.642, -0.000, 0.500]
-  own_outpost_buff: [11.637, 11.452, -0.000, 0.500]
-  enemy_outpost_buff: [16.377, 3.802, -0.000, 0.500]
+  own_fort: [6.497, 7.587, -0.000, 0.500]
+  enemy_fort: [21.687, 7.635, -0.000, 0.500]
+  own_outpost_buff: [11.461, 11.334, -0.000, 0.500]
+  enemy_outpost_buff: [16.555, 3.913, -0.000, 0.500]
   own_outpost_front: [13.147, 11.922, -0.000]
   enemy_outpost_front: [14.697, 3.252, -0.000]
-  own_outpost_side: [10.827, 9.302, -0.000, 0.500]
-  enemy_outpost_side: [17.227, 5.942, -0.000, 0.500]
+  own_outpost_side: [10.533, 9.239, -0.000, 0.500]
+  enemy_outpost_side: [17.522, 5.997, -0.000, 0.500]
   own_outpost_opposite: [15.737, 11.572, -0.000, 0.500]
   enemy_outpost_opposite: [12.167, 3.702, -0.000, 0.500]
   highland_area_center: [14.047, 7.602, -0.000, 5.000]

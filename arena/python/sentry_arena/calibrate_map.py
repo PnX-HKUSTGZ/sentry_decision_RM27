@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Arena-1 RMUC 2027 map profile from the ROS map points.
+"""Generate and validate the Arena-1 RMUC 2027 map profile.
 
 The ROS/Gazebo map and Arena-1 use different origins and opposite y axes.
 A rigid transform (reflection + translation) is fitted from the 2027
@@ -8,10 +8,14 @@ structural points:
     arena_x = our_x + 14.0667
     arena_y = 9.2417 - our_y
 
-The fit residual is <= 0.64 m on the six reference points, and all five
-structural points land inside the corresponding Arena zones.  The transform
-is applied to every named point; yaw is negated because the transform
-reflects the y axis.
+All five structural points land inside the corresponding Arena zones.  The
+offset from the Arena zone reference point is reported per point; it is not
+zero because the local points are tactical standing/card points, not zone
+centres.  The transform is applied to every named point; yaw is negated
+because the transform reflects the y axis.
+
+The Arena rules are read from the extracted runtime by default.  If that is
+not present, pass --arena-rules explicitly.
 
 Usage:
     python3 arena/python/sentry_arena/calibrate_map.py
@@ -41,6 +45,20 @@ ZONE_CHECKS = {
     "enemy_outpost_buff": "blue_outpost",
 }
 
+# Arena base reference points.  The four outpost tactical points are nudged
+# 0.3 m toward the respective base, and the two fort points 0.2 m, to match
+# the real-robot stand positions; this is a local-evaluation adjustment, not
+# a change to the Arena zone.
+BASE_REF = {"red": (2.411, 7.500), "blue": (25.589, 7.500)}
+BASE_NUDGE = {
+    "own_outpost_buff": ("red", 0.3),
+    "own_outpost_side": ("red", 0.3),
+    "enemy_outpost_buff": ("blue", 0.3),
+    "enemy_outpost_side": ("blue", 0.3),
+    "own_fort": ("red", 0.2),
+    "enemy_fort": ("blue", 0.2),
+}
+
 
 def transform(x: float, y: float) -> tuple[float, float]:
     return x + TX, TY - y
@@ -67,15 +85,20 @@ def load_points(path: Path) -> list[tuple[str, list[float]]]:
     return [(name, list(value)) for name, value in points.items()]
 
 
-def arena_zones(path: Path) -> dict[str, list[list[float]]]:
+def arena_zones(path: Path) -> dict[str, dict]:
     data = json.loads(path.read_text(encoding="utf-8"))
     arena = data["maps"]["rmuc2027"]
-    zones = {}
-    for zone in arena["zones"]:
-        poly = zone.get("polygon") or zone.get("points")
-        if poly:
-            zones[zone["id"]] = poly
-    return zones
+    return {zone["id"]: zone for zone in arena["zones"]}
+
+
+def default_arena_rules() -> Path:
+    """The extracted Arena runtime's rules, if present."""
+    matches = sorted(
+        (REPO / "arena/runtime").glob(
+            "*/opt/Arena-1/resources/runtime/app/config/rules.json"
+        )
+    )
+    return matches[-1] if matches else REPO / ".research/Arena-1/config/rules.json"
 
 
 def main() -> int:
@@ -84,43 +107,64 @@ def main() -> int:
     parser.add_argument(
         "--arena-rules",
         type=Path,
-        default=WORKSPACE / ".research/Arena-1/config/rules.json",
+        default=None,
+        help="Arena config/rules.json; defaults to the extracted runtime",
     )
     parser.add_argument("--output", type=Path, default=REPO / "config/maps/RMUC27_arena.yaml")
     parser.add_argument("--check", action="store_true", help="validate without writing")
     args = parser.parse_args()
 
+    arena_rules = args.arena_rules or default_arena_rules()
+    if not arena_rules.is_file():
+        raise SystemExit(f"missing Arena rules: {arena_rules}")
     points = load_points(args.source)
-    zones = arena_zones(args.arena_rules)
+    zones = arena_zones(arena_rules)
 
     rows = []
     failures = []
+    max_offset = 0.0
     for name, values in points:
         x, y = float(values[0]), float(values[1])
         yaw = float(values[2]) if len(values) >= 3 else 0.0
         radius = float(values[3]) if len(values) >= 4 else None
         ax, ay = transform(x, y)
+        if name in BASE_NUDGE:
+            team, amount = BASE_NUDGE[name]
+            bx, by = BASE_REF[team]
+            length = math.hypot(bx - ax, by - ay)
+            if length > 1e-9:
+                ax += (bx - ax) / length * amount
+                ay += (by - ay) / length * amount
         if not (math.isfinite(ax) and math.isfinite(ay)):
             failures.append(f"{name}: non-finite transform")
         zone_id = ZONE_CHECKS.get(name)
+        offset = None
         if zone_id:
-            poly = zones.get(zone_id)
-            if poly is None:
+            zone = zones.get(zone_id)
+            poly = (zone or {}).get("polygon") or (zone or {}).get("points")
+            if zone is None or not poly:
                 failures.append(f"{name}: missing Arena zone {zone_id}")
             elif not point_in_polygon(poly, ax, ay):
                 failures.append(f"{name}: ({ax:.2f}, {ay:.2f}) outside {zone_id}")
-        rows.append((name, ax, ay, -yaw, radius))
+            else:
+                cx, cy = float(zone.get("x", 0.0)), float(zone.get("y", 0.0))
+                offset = math.hypot(ax - cx, ay - cy)
+                max_offset = max(max_offset, offset)
+        rows.append((name, ax, ay, -yaw, radius, zone_id, offset))
 
-    for name, ax, ay, yaw, radius in rows:
+    print(f"{'name':24s} {'arena_x':>7s} {'arena_y':>7s} {'zone':12s} {'zone_dx':>8s}")
+    for name, ax, ay, yaw, radius, zone_id, offset in rows:
         suffix = f" r={radius:.2f}" if radius is not None else ""
-        print(f"{name:24s} -> ({ax:7.3f}, {ay:7.3f}) yaw={yaw:+.3f}{suffix}")
+        zone = zone_id or "-"
+        off = f"{offset:8.3f}" if offset is not None else "       -"
+        print(f"{name:24s} {ax:7.3f} {ay:7.3f} {zone:12s} {off}{suffix}")
 
     if failures:
         print("\nFAILED:", file=sys.stderr)
         for failure in failures:
             print("  " + failure, file=sys.stderr)
         return 1
-    print("\nall structural points inside their Arena zones")
+    print(f"\nall structural points inside their Arena zones; max zone-centre offset {max_offset:.3f} m")
 
     if args.check:
         return 0
@@ -130,11 +174,13 @@ def main() -> int:
         "# 由 arena/python/sentry_arena/calibrate_map.py 生成，勿手改。",
         f"# 源：{args.source.relative_to(REPO)}",
         f"# 变换：arena_x = x + {TX:.4f}，arena_y = {TY:.4f} - y（y 轴反射）。",
-        "# 参考点残差 <= 0.64 m；5 个结构点均落在对应 Arena zone 内。",
+        f"# 5 个结构点均落在对应 Arena zone 内；与 zone 参考点最大偏移 {max_offset:.3f} m。",
+        "# 偏移非零是正常的：本地点是战术站位/增益卡点，不一定是 zone 中心。",
+        "# 本地评估：4 个前哨点各向基地方向平移 0.3 m，2 个堡垒点各平移 0.2 m。",
         "frame_id: map",
         "points:",
     ]
-    for name, ax, ay, yaw, radius in rows:
+    for name, ax, ay, yaw, radius, zone_id, offset in rows:
         if radius is None:
             lines.append(f"  {name}: [{ax:.3f}, {ay:.3f}, {yaw:.3f}]")
         else:
