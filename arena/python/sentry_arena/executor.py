@@ -48,21 +48,6 @@ class Executor:
             return None
         return float(goal["x"]), float(goal["y"])
 
-    def _weak_base_goal(self, sentry: dict[str, Any], obs: dict[str, Any],
-                        goal: tuple[float, float], decision: dict[str, Any]) -> tuple[float, float] | None:
-        # Arena: weak robots do not heal at the supply zone.  After a respawn,
-        # first reach the own base zone to clear weak, then continue to supply.
-        if decision.get("task_state") != 5 or not sentry.get("weak"):
-            return None
-        team = obs["team"]
-        base = obs["bases"][team]
-        if math.hypot(goal[0] - base["x"], goal[1] - base["y"]) > 7.0:
-            return None
-        zone = obs["zones"].get(f"{team}_base", {})
-        if sentry["id"] in zone.get("occupants", []):
-            return None
-        return float(base["x"]), float(base["y"])
-
     def _highland_exit_goal(self, sentry: dict[str, Any], obs: dict[str, Any],
                            goal: tuple[float, float] | None) -> tuple[float, float] | None:
         """On the central deck, stage at the own outpost buff before returning.
@@ -142,8 +127,7 @@ class Executor:
             self.reached_reported = False
             return {}, False, False
 
-        weak_goal = self._weak_base_goal(sentry, obs, goal, decision)
-        moving_goal = self._highland_exit_goal(sentry, obs, weak_goal or goal)
+        moving_goal = self._highland_exit_goal(sentry, obs, goal)
         if self.last_goal != moving_goal:
             self.last_goal = moving_goal
             self.reached_reported = False
@@ -196,7 +180,7 @@ class Executor:
             return tunnel_action, False, False
 
         distance = math.hypot(moving_goal[0] - sentry["x"], moving_goal[1] - sentry["y"])
-        if weak_goal is None and distance <= self.arrive_radius:
+        if distance <= self.arrive_radius:
             if not self.reached_reported:
                 self.reached_reported = True
                 return {}, True, False
@@ -246,8 +230,8 @@ class Executor:
             # aborted by this transient flag, otherwise it can oscillate
             # Heal/None at low HP instead of driving home.
             recovery = int(decision.get("task_state", 0)) == 5
-            failed = (weak_goal is None and not recovery
-                      and now < memory.get("until", -1) and distance > 1.5)
+            failed = (not recovery and now < memory.get("until", -1)
+                      and distance > 1.5)
             return action, False, failed
 
         # Fallback for runs without a baseline teammate module.
