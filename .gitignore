@@ -13,6 +13,10 @@ compile_commands.json
 # 运行日志与输出
 *.log
 
+# 本地调参生成的临时 profile / policy
+config/profiles_tune_*.yaml
+config/policies/tune/
+
 # Python
 __pycache__/
 *.py[cod]

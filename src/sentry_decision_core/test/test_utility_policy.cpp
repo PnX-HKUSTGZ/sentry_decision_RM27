@@ -479,6 +479,40 @@ void test_owned_outpost_is_not_attacked() {
   CHECK(plan.call->task != "Outpost");
 }
 
+void test_enemy_outpost_early_penalty_suppresses_outpost() {
+  PolicyConfig config = make_config();
+  config.numbers["utility.outpost_attack_after_s"] = 180.0;
+  config.numbers["utility.outpost_early_penalty"] = 4.0;
+  config.numbers["utility.outpost_calm_bonus"] = 1.0;
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方 side 高地上
+  world.upstream.game_time_remaining = 300;  // elapsed 120 s
+
+  TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task != "Outpost");
+
+  world.upstream.game_time_remaining = 200;  // elapsed 220 s
+  plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Outpost");
+}
+
+void test_advantage_bias_prefers_enemy_side() {
+  PolicyConfig config = make_config();
+  config.numbers["utility.advantage_prior"] = 0.5;
+  config.numbers["utility.point_weight.enemy_outpost_side"] = 1.2;
+  config.numbers["utility.point_weight.enemy_outpost_opposite"] = 0.8;
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(0.0, 0.0);
+  world.upstream.game_time_remaining = 420;  // 避免免费补给批次干扰
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Navigate");
+  CHECK(target_of(plan) == "enemy_outpost_side");
+}
+
 }  // namespace
 
 int main() {
@@ -511,6 +545,8 @@ int main() {
   test_full_hp_at_base_without_ammo_need_does_not_select_heal();
   test_no_navigate_churn_at_destination();
   test_owned_outpost_is_not_attacked();
+  test_enemy_outpost_early_penalty_suppresses_outpost();
+  test_advantage_bias_prefers_enemy_side();
 
   if (g_failures == 0) {
     std::printf("all utility policy tests passed\n");

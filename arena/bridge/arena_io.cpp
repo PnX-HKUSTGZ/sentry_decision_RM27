@@ -181,6 +181,7 @@ UpstreamState ArenaReferee::upstream(const ArenaObservation& observation, TimePo
   state.self_hp = observation.self.hp;
   state.self_ammo = observation.self.ammo;
   state.base_hp = observation.structures.own_base_hp;
+  state.enemy_base_hp = observation.structures.enemy_base_hp;
   state.our_outpost_hp = observation.structures.own_outpost_hp;
   state.enemy_outpost_hp = observation.structures.enemy_outpost_hp;
 

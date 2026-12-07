@@ -83,6 +83,28 @@ tail -f /dev/null | env HOME=/home/miniese \
 
 随后打开 `http://127.0.0.1:8777`
 
+#### Utility 调参
+
+先跑一个小 pilot 验证配置注入、指标和方差：
+
+```bash
+python3 tools/tune_utility.py --mode pilot \
+  --candidates 12 --seeds 1 2 3 --duration 240 \
+  --workers 4 --teammates baseline \
+  --out-dir arena/records/tune-pilot
+```
+
+正式 CMA-ES 搜索（需要 `pip install cma`）：
+
+```bash
+python3 tools/tune_utility.py --mode search --optimizer cma \
+  --popsize 12 --max-evals 160 --seeds 1 2 3 4 5 6 \
+  --duration 240 --workers 8 --teammates baseline \
+  --out-dir arena/records/tune-cma
+```
+
+每次运行会生成临时 profile / policy；它们已被 `.gitignore` 忽略。
+
 #### 启动导航仓库
 
 ```bash

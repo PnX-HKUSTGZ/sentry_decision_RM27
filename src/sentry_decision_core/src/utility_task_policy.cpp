@@ -43,6 +43,22 @@ double clamp01(double value) {
   return std::max(0.0, std::min(1.0, value));
 }
 
+double clamp_value(double value, double low, double high) {
+  return std::max(low, std::min(high, value));
+}
+
+double control_score(OutpostControl control) {
+  switch (control) {
+    case OutpostControl::kOwnFull:
+      return 1.0;
+    case OutpostControl::kOwnTemporary:
+      return 0.5;
+    case OutpostControl::kNotOwned:
+    default:
+      return 0.0;
+  }
+}
+
 }  // namespace
 
 UtilityTaskPolicy::UtilityTaskPolicy(const PolicyConfig& config) : config_(config) {
@@ -70,6 +86,54 @@ UtilityTaskPolicy::UtilityTaskPolicy(const PolicyConfig& config) : config_(confi
   if (const auto value = config_.number("utility.last_call_bonus")) {
     last_call_bonus_ = std::max(0.0, *value);
   }
+  if (const auto value = config_.number("utility.outpost_attack_after_s")) {
+    outpost_attack_after_s_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.outpost_early_penalty")) {
+    outpost_early_penalty_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.outpost_calm_bonus")) {
+    outpost_calm_bonus_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.outpost_low_hp_bonus")) {
+    outpost_low_hp_bonus_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.outpost_low_hp_ratio")) {
+    outpost_low_hp_ratio_ = clamp01(*value);
+  }
+  if (const auto value = config_.number("utility.advantage_prior")) {
+    advantage_prior_ = std::max(-1.0, std::min(1.0, *value));
+  }
+  if (const auto value = config_.number("utility.advantage_base_weight")) {
+    advantage_base_weight_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.advantage_outpost_weight")) {
+    advantage_outpost_weight_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.advantage_control_weight")) {
+    advantage_control_weight_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.reposition_penalty")) {
+    reposition_penalty_ = std::max(0.0, *value);
+  }
+
+  // 点位战略权重：默认 0，生产 profile 显式启用。
+  point_weight_ = {
+      {point_name(points2027::kOwnBaseSupply), 0.0},
+      {point_name(points2027::kOwnOutpostBuff), 0.0},
+      {point_name(points2027::kEnemyOutpostBuff), 0.0},
+      {point_name(points2027::kOwnOutpostSide), 0.0},
+      {point_name(points2027::kOwnOutpostOpposite), 0.0},
+      {point_name(points2027::kOwnOutpostFront), 0.0},
+      {point_name(points2027::kEnemyOutpostSide), 0.0},
+      {point_name(points2027::kEnemyOutpostOpposite), 0.0},
+      {point_name(points2027::kEnemyOutpostFront), 0.0},
+  };
+  for (auto& [name, weight] : point_weight_) {
+    if (const auto value = config_.number("utility.point_weight." + name)) {
+      weight = *value;
+    }
+  }
 }
 
 bool UtilityTaskPolicy::valid_point(const std::string& name) const {
@@ -86,6 +150,11 @@ double UtilityTaskPolicy::distance_to(const WorldState& world, const std::string
 
 double UtilityTaskPolicy::travel_cost(const WorldState& world, const std::string& name) const {
   return distance_to(world, name) * travel_weight_;
+}
+
+double UtilityTaskPolicy::point_weight(const std::string& name) const {
+  const auto it = point_weight_.find(name);
+  return it == point_weight_.end() ? 0.0 : it->second;
 }
 
 bool UtilityTaskPolicy::at_point(const WorldState& world, const std::string& name,
@@ -204,6 +273,17 @@ UtilityTaskPolicy::Context UtilityTaskPolicy::make_context(const WorldState& wor
     }
     context.enemy_attack += (1.0 - context.enemy_hp_ratio) * 0.5;
   }
+  context.engaged = world.engagement.engaged;
+  const double base_diff =
+      clamp_value(static_cast<double>(up.base_hp - up.enemy_base_hp) / 2000.0, -1.0, 1.0);
+  const double outpost_diff =
+      clamp_value(static_cast<double>(up.our_outpost_hp - up.enemy_outpost_hp) / 1000.0, -1.0, 1.0);
+  const double control_diff =
+      control_score(up.our_outpost_control) - control_score(up.enemy_outpost_control);
+  context.advantage = clamp_value(advantage_prior_ + advantage_base_weight_ * base_diff +
+                                      advantage_outpost_weight_ * outpost_diff +
+                                      advantage_control_weight_ * control_diff,
+                                  -1.0, 1.0);
   return context;
 }
 
@@ -267,6 +347,7 @@ double UtilityTaskPolicy::score_navigate(const WorldState& world, const Context&
     }
   }
   value -= travel_cost(world, point);
+  value += context.advantage * point_weight(point);
   return value;
 }
 
@@ -340,6 +421,20 @@ double UtilityTaskPolicy::score_outpost(const WorldState& world, const Context& 
   if (up.self_hp < 100 || up.self_ammo < 30) {
     value -= 0.5;
   }
+  if (side == Side::kEnemy) {
+    const int duration = static_cast<int>(config_.number("match.duration_s").value_or(420.0));
+    const int elapsed = std::max(0, duration - up.game_time_remaining);
+    if (static_cast<double>(elapsed) < outpost_attack_after_s_) {
+      value -= outpost_early_penalty_;
+    }
+    if (!context.engaged) {
+      value += outpost_calm_bonus_;
+    }
+    if (outpost_low_hp_ratio_ > 0.0 && hp_ratio < outpost_low_hp_ratio_) {
+      value += outpost_low_hp_bonus_ *
+               clamp01((outpost_low_hp_ratio_ - hp_ratio) / outpost_low_hp_ratio_);
+    }
+  }
   return value;
 }
 
@@ -404,24 +499,16 @@ void UtilityTaskPolicy::add_navigate_candidates(const WorldState& world, const C
     if (distance_to(world, point) <= 0.2) {
       continue;
     }
-    // 已站在同一阵地的任一增益点时，不要在高地/前哨 buff 之间来回跳；
-    // 用 Scan/Outpost 驻留，只有跨半场转场才重新 Navigate。
-    if (at_own_gain && point.rfind("own_outpost_", 0) == 0) {
-      continue;
-    }
-    if (at_enemy_gain && point.rfind("enemy_outpost_", 0) == 0) {
-      continue;
-    }
-    // 已站在同一阵地的任一增益点时，不要在高地/前哨 buff 之间来回跳；
-    // 用 Scan/Outpost 驻留，只有跨半场转场才重新 Navigate。
-    if (at_own_gain && point.rfind("own_outpost_", 0) == 0) {
-      continue;
-    }
-    if (at_enemy_gain && point.rfind("enemy_outpost_", 0) == 0) {
-      continue;
-    }
     TaskCall call{"Navigate", NavigateParams{point, 0.2}, kNavigateTimeout};
-    const double score = score_navigate(world, context, point, call);
+    double score = score_navigate(world, context, point, call);
+    // 已站在同一阵地时，允许点位权重把它换到另一个增益点，但加一点
+    // 重定位成本，避免 opposite/side 之间来回抖。
+    if (at_own_gain && point.rfind("own_outpost_", 0) == 0) {
+      score -= reposition_penalty_;
+    }
+    if (at_enemy_gain && point.rfind("enemy_outpost_", 0) == 0) {
+      score -= reposition_penalty_;
+    }
     if (score > -1.0e5) {
       out->push_back(Candidate{call, score, "navigate " + point});
     }

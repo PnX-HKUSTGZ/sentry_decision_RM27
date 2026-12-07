@@ -9,6 +9,8 @@ bool fresh(TimePoint stamp, TimePoint now, Duration timeout) {
   return now <= stamp + timeout;
 }
 
+constexpr Duration kEngagementClear{5000};
+
 }  // namespace
 
 WorldModel::WorldModel(UpstreamSource& upstream, OdometrySource& odometry,
@@ -79,6 +81,33 @@ void WorldModel::update_outpost_trend(OutpostTrend* trend, int* last_hp, TimePoi
   trend->under_attack = now - *last_damage < Duration{1500};
 }
 
+void WorldModel::update_engagement(EngagementState* engagement, TimePoint now, int hp, int ammo) {
+  if (!engagement_initialized_) {
+    engagement_initialized_ = true;
+    engaged_ = false;
+    last_self_hp_ = hp;
+    last_self_ammo_ = ammo;
+    last_engagement_at_ = now - Duration{10000};
+    *engagement = EngagementState{};
+    return;
+  }
+
+  if (hp < last_self_hp_) {
+    engagement->last_damage = now;
+    last_engagement_at_ = now;
+  }
+  if (ammo < last_self_ammo_) {
+    // 开火也算交战；打前哨站同样会扣弹，因此 Outpost 分支用 calm 奖励而不是硬门限。
+    engagement->last_shot = now;
+    last_engagement_at_ = now;
+  }
+
+  engaged_ = now - last_engagement_at_ < kEngagementClear;
+  engagement->engaged = engaged_;
+  last_self_hp_ = hp;
+  last_self_ammo_ = ammo;
+}
+
 WorldState WorldModel::snapshot(TimePoint now) {
   WorldState state;
   state.stamp = now;
@@ -96,8 +125,12 @@ WorldState WorldModel::snapshot(TimePoint now) {
     enemy_rebuild_pending_ = false;
     our_trend_initialized_ = false;
     enemy_trend_initialized_ = false;
+    engagement_initialized_ = false;
+    engaged_ = false;
+    last_engagement_at_ = now - Duration{10000};
     state.our_outpost_trend = OutpostTrend{};
     state.enemy_outpost_trend = OutpostTrend{};
+    state.engagement = EngagementState{};
   } else {
     update_outpost_owner(&our_outpost_owner_, &previous_our_outpost_hp_, &our_rebuild_pending_,
                          &our_rebuild_at_, upstream.our_outpost_hp, upstream.our_outpost_control,
@@ -111,6 +144,7 @@ WorldState WorldModel::snapshot(TimePoint now) {
     update_outpost_trend(&state.enemy_outpost_trend, &last_enemy_trend_hp_,
                          &last_enemy_trend_sample_, &last_enemy_damage_at_,
                          &enemy_trend_initialized_, upstream.enemy_outpost_hp, now);
+    update_engagement(&state.engagement, now, upstream.self_hp, upstream.self_ammo);
   }
   state.upstream.our_outpost_owner = our_outpost_owner_;
   state.upstream.enemy_outpost_owner = enemy_outpost_owner_;

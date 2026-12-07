@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -43,6 +44,8 @@ class UtilityTaskPolicy : public TaskPolicy {
     double enemy_convert = 0.0;
     double enemy_hold = 0.0;
     double own_hold = 0.0;
+    bool engaged = false;
+    double advantage = 0.0;
   };
 
   Context make_context(const WorldState& world) const;
@@ -74,6 +77,7 @@ class UtilityTaskPolicy : public TaskPolicy {
   bool is_buff(const std::string& name) const;
   double distance_to(const WorldState& world, const std::string& name) const;
   double travel_cost(const WorldState& world, const std::string& name) const;
+  double point_weight(const std::string& name) const;
   double outpost_hp_ratio(int hp) const;
 
   const PolicyConfig& config_;
@@ -85,6 +89,18 @@ class UtilityTaskPolicy : public TaskPolicy {
   double switch_penalty_ = 0.35;
   double continue_bonus_ = 0.55;
   double last_call_bonus_ = 0.15;
+  // 2027 进攻性调参：由 runtime 状态 + 点位权重控制，不在 policy 内保存历史。
+  double outpost_attack_after_s_ = 0.0;
+  double outpost_early_penalty_ = 0.0;
+  double outpost_calm_bonus_ = 0.0;
+  double outpost_low_hp_bonus_ = 0.0;
+  double outpost_low_hp_ratio_ = 0.35;
+  double advantage_prior_ = 0.0;
+  double advantage_base_weight_ = 0.0;
+  double advantage_outpost_weight_ = 0.0;
+  double advantage_control_weight_ = 0.0;
+  double reposition_penalty_ = 10.0;  // 默认等价旧硬裁剪；生产 profile 覆盖为软惩罚
+  std::map<std::string, double> point_weight_;
 };
 
 }  // namespace sentry_decision

@@ -26,6 +26,7 @@ class WorldModel {
                             TimePoint* pending_at, int hp, OutpostControl control, TimePoint now);
   void update_outpost_trend(OutpostTrend* trend, int* last_hp, TimePoint* last_sample,
                             TimePoint* last_damage, bool* initialized, int hp, TimePoint now);
+  void update_engagement(EngagementState* engagement, TimePoint now, int hp, int ammo);
 
   UpstreamSource& upstream_;
   OdometrySource& odometry_;
@@ -55,6 +56,13 @@ class WorldModel {
   TimePoint last_enemy_trend_sample_{};
   TimePoint last_our_damage_at_{};
   TimePoint last_enemy_damage_at_{};
+
+  // 交战状态：只由 runtime 维护；当前先用受击/开火痕迹，后续可接目标锁定。
+  bool engagement_initialized_ = false;
+  bool engaged_ = false;
+  int last_self_hp_ = 0;
+  int last_self_ammo_ = 0;
+  TimePoint last_engagement_at_{};
 };
 
 }  // namespace sentry_decision

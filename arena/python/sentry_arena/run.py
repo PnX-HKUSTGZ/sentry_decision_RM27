@@ -9,6 +9,8 @@ from collections import Counter
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
+# Match the GUI submission lineup: 2773 is the folding sentry used by the tunnel route.
+DEFAULT_LINEUP = {1: 2711, 3: 2731, 4: 2732, 6: 2761, 7: 2773}
 sys.path.insert(0, str(REPO / "arena/python"))
 
 from sentry_arena.bridge_client import BridgeClient  # noqa: E402
@@ -53,7 +55,7 @@ def main() -> int:
         from rmuc_arena.catalog import resolve_strategy  # noqa: E402
         opponent = str(resolve_strategy(args.opponent))
 
-    env = ArenaEnv(season="2027", duration=args.duration, compact=True,
+    env = ArenaEnv(season="2027", duration=args.duration, team_lineup=DEFAULT_LINEUP, compact=True,
                    opponent=opponent, sandbox="trusted-local")
     executor = Executor(sdk, speed=args.speed)
     teammates = None
@@ -139,6 +141,8 @@ def main() -> int:
             "blue_control": last_obs["teams"]["blue"]["control"],
             "red_base_hp": last_obs["bases"]["red"]["hp"],
             "blue_base_hp": last_obs["bases"]["blue"]["hp"],
+            "our_outpost_hp": last_obs["outposts"]["red"]["hp"],
+            "enemy_outpost_hp": last_obs["outposts"]["blue"]["hp"],
         },
     }
     summary_path = output.with_suffix(".summary.json")
