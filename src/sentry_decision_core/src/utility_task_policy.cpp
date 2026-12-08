@@ -528,13 +528,15 @@ void UtilityTaskPolicy::add_navigate_candidates(const WorldState& world, const C
       point_name(points2027::kOwnOutpostOpposite), point_name(points2027::kOwnOutpostFront),
       point_name(points2027::kEnemyOutpostSide),   point_name(points2027::kEnemyOutpostFront),
   };
-  const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
+  const int retreat_hp = static_cast<int>(config_.number("nav.retreat_hp").value_or(100.0));
   for (const auto& point : points) {
     if (!valid_point(point)) {
       continue;
     }
-    // 低血时由 Heal 直接负责导航 + 等待回血，不要用 Navigate 抢走主任务。
-    if (point == point_name(points2027::kOwnBaseSupply) && world.upstream.self_hp < max_hp * 0.6) {
+    // 到达 Heal 阈值后由 Heal 直接负责导航 + 等待回血；更高的血量不要删掉
+    // 回城 Navigate，否则低弹回撤途中掉到 60% 以下会突然折返。
+    if (point == point_name(points2027::kOwnBaseSupply) &&
+        world.upstream.self_hp <= retreat_hp) {
       continue;
     }
     // 已在目标点附近时不再生成同点 Navigate，避免到达后反复成功/重启。
