@@ -505,6 +505,9 @@ void UtilityTaskPolicy::add_navigate_candidates(const WorldState& world, const C
       point_name(points2027::kEnemyOutpostFront),
   };
   const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
+  // 己方高地受威胁时，重定位成本不能压住回防：否则会在 own gain 上把
+  // own 点位扣 3 分，反而让 enemy side 赢回去，形成跨半场来回摆。
+  const bool own_contested = context.own_risk > 0.01 || !context.own_full;
   for (const auto& point : points) {
     if (!valid_point(point)) {
       continue;
@@ -525,6 +528,11 @@ void UtilityTaskPolicy::add_navigate_candidates(const WorldState& world, const C
       score -= reposition_penalty_;
     }
     if (at_enemy_gain && point.rfind("enemy_outpost_", 0) == 0) {
+      score -= reposition_penalty_;
+    }
+    // 己方高地受威胁时，不要再用同一个重定位成本把哨兵往敌方 side 推；
+    // 否则会出现 own gain ↔ enemy side 的跨半场摆动。
+    if (own_contested && point.rfind("enemy_outpost_", 0) == 0) {
       score -= reposition_penalty_;
     }
     if (score > -1.0e5) {

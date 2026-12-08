@@ -154,6 +154,7 @@ class Bridge {
     response["posture"] = posture_for(safe.output.task_state);
     response["emergency"] = safe.emergency;
     response["reasons"] = safe.reasons;
+    response["rationale"] = runner_->last_rationale();
     response["last_result"] = std::move(last_result);
 
     if (const auto snapshot = runner_->snapshot(); snapshot.has_value()) {

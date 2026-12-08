@@ -3,6 +3,7 @@
 #include <deque>
 #include <memory>
 #include <optional>
+#include <string>
 
 #include "sentry_decision_core/resource_controller.hpp"
 #include "sentry_decision_core/task_policy.hpp"
@@ -39,6 +40,9 @@ class TaskRunner {
   std::optional<TaskSnapshot> snapshot() const {
     return runtime_.snapshot();
   }
+  const std::string& last_rationale() const {
+    return last_rationale_;
+  }
   const std::optional<TaskResult>& previous_task() const {
     return history_.previous_task;
   }
@@ -57,6 +61,7 @@ class TaskRunner {
   int last_local_exchange_ = 0;
   int supply_claimed_minutes_ = 0;
   std::optional<TaskResult> last_result_;
+  std::string last_rationale_;
   TimePoint last_decision_at_{};
   bool decision_due_ = true;
   std::deque<DecisionEpoch> epochs_;

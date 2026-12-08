@@ -379,18 +379,15 @@ class Executor:
         return int(decision.get("task_state", -1)) in (2, 3)
 
     def _spin(self, sentry: dict[str, Any], action: dict[str, Any]) -> None:
-        """Spin the hull whenever the sentry is standing still.
+        """Spin the hull while moving or holding, except on tunnel legs.
 
-        Navigation and tunnel legs keep their normal move vector.  At a hold
-        point, Outpost anchor or supply wait, the chassis has no translation;
-        rotating the armour there costs no route progress and makes repeated
-        hits land on different plates.  ``yaw_rate`` takes priority over
-        ``heading`` in the engine, and the world-space gimbal aim is preserved.
+        The engine drives a mecanum chassis from the world-space ``move``
+        vector, so a hull yaw does not change the travel direction.  Tunnel
+        legs keep their normal heading because the folded chassis must stay
+        aligned with the passage.  ``yaw_rate`` takes priority over ``heading``
+        in the engine, and the world-space gimbal aim is preserved.
         """
         if not sentry.get("alive") or action.get("transform") is True:
-            return
-        move = action.get("move") or [0.0, 0.0]
-        if math.hypot(float(move[0]), float(move[1])) > 0.05:
             return
         action.pop("heading", None)
         action["yaw_rate"] = self.spin_yaw_rate
