@@ -166,9 +166,8 @@ class Bridge {
           {"request_id", action.request_id},
       });
     }
-    const PostureCommand posture =
-        posture_for(safe.output.task_state, world.upstream.self_hp,
-                    world.upstream.self_ammo, max_hp_);
+    const PostureCommand posture = posture_for(safe.output.task_state, world.upstream.self_hp,
+                                               world.upstream.self_ammo, max_hp_);
     response["posture"] = posture.posture;
     response["posture_enhanced"] = posture.enhanced;
     response["game_time_remaining"] = world.upstream.game_time_remaining;
