@@ -45,6 +45,12 @@ class Executor:
         self.spin_yaw_rate = 10.0
         self.highland_exit_stage: tuple[float, float] | None = None
         self.highland_exit_ready = False
+        self.supply_exit_pending = False
+        self.supply_exit_stage: tuple[float, float] | None = None
+        self.progress_anchor: tuple[float, float, float] | None = None
+        self.drive_escape_until = -1.0
+        self.drive_escape_sign = 1.0
+        self.drive_escape_move = (0.0, 0.0)
 
     def _goal(self, decision: dict[str, Any]) -> tuple[float, float] | None:
         goal = decision.get("nav_goal")
@@ -106,6 +112,67 @@ class Executor:
         self.highland_exit_stage = stage
         return stage
 
+    def _supply_exit_goal(self, sentry: dict[str, Any], obs: dict[str, Any],
+                          goal: tuple[float, float] | None) -> tuple[float, float] | None:
+        """Leave the base supply through the southern gap.
+
+        The direct line from the supply to the field clips the red kerb at
+        (3.5, 11.1); the baseline drive then alternates against the kerb
+        corner with no net displacement.  Stage just south of the supply,
+        which clears the kerb, before releasing the real goal.
+        """
+        if goal is None or not sentry.get("alive"):
+            self.supply_exit_pending = False
+            self.supply_exit_stage = None
+            return goal
+        team = obs["team"]
+        # 原始 Arena 观测的 zones 是 {red_supply: {occupants: [...]}}；
+        # 只有交给桥的 compact 观测才是 {own_supply: bool}。
+        supply_zone = (obs.get("zones") or {}).get(f"{team}_supply") or {}
+        robot_id = sentry.get("id", f"{team}-7")
+        if robot_id in (supply_zone.get("occupants") or []):
+            self.supply_exit_pending = True
+        if not self.supply_exit_pending:
+            return goal
+        base = obs["bases"][team]
+        x, y = float(sentry["x"]), float(sentry["y"])
+        stage = (2.55, 10.15) if team == "red" else (28.0 - 2.55, 15.0 - 10.15)
+        cleared = (y < 10.35) if team == "red" else (y > 15.0 - 10.35)
+        if cleared:
+            self.supply_exit_pending = False
+            self.supply_exit_stage = None
+            return goal
+        # 还在往补给区走（目标是补给点）时不要绕行；但保留 pending，
+        # 等目标切到场地后在出库那一拍就开始 staging。
+        if math.hypot(goal[0] - base["x"], goal[1] - base["y"]) <= 8.0:
+            return goal
+        self.supply_exit_stage = stage
+        return stage
+
+    def _pinned_escape(self, sentry: dict[str, Any], now: float,
+                       goal: tuple[float, float]) -> dict[str, Any] | None:
+        """Drive a perpendicular escape when the router makes no progress."""
+        if self.progress_anchor is None:
+            self.progress_anchor = (sentry["x"], sentry["y"], now)
+            return None
+        ax, ay, at = self.progress_anchor
+        if math.hypot(sentry["x"] - ax, sentry["y"] - ay) > 0.35:
+            self.progress_anchor = (sentry["x"], sentry["y"], now)
+            self.drive_escape_until = -1.0
+            return None
+        if now - at <= 3.0:
+            return None
+        if now >= self.drive_escape_until:
+            angle = math.atan2(goal[1] - sentry["y"],
+                               goal[0] - sentry["x"]) + self.drive_escape_sign * math.pi / 2
+            self.drive_escape_sign *= -1.0
+            self.drive_escape_move = (math.cos(angle), math.sin(angle))
+            self.drive_escape_until = now + 1.2
+        return {"move": [self.drive_escape_move[0] * self.speed,
+                         self.drive_escape_move[1] * self.speed],
+                "heading": math.atan2(self.drive_escape_move[1], self.drive_escape_move[0]),
+                "power": min(200.0, float(sentry.get("power_limit", 45)))}
+
     def _navigation(self, sentry: dict[str, Any], obs: dict[str, Any], decision: dict[str, Any],
                     now: float) -> tuple[dict[str, Any], bool, bool]:
         # Dead ticks usually have no nav_goal, so TunnelPrelude.step() never
@@ -116,6 +183,10 @@ class Executor:
             self.tunnel.reset()
             self.highland_exit_stage = None
             self.highland_exit_ready = False
+            self.supply_exit_pending = False
+            self.supply_exit_stage = None
+            self.progress_anchor = None
+            self.drive_escape_until = -1.0
         # The real ROS layer cancels Nav2 on nav_action=cancel.  The Arena
         # adapter must mirror that even if a stale nav_goal is still present
         # in the decision payload; otherwise baseline movement or an old goal
@@ -132,6 +203,8 @@ class Executor:
             return {}, False, False
 
         moving_goal = self._highland_exit_goal(sentry, obs, goal)
+        if self.highland_exit_stage is None:
+            moving_goal = self._supply_exit_goal(sentry, obs, moving_goal)
         if self.last_goal != moving_goal:
             self.last_goal = moving_goal
             self.reached_reported = False
@@ -160,6 +233,24 @@ class Executor:
                     action["heading"] = heading
                 return action, False, False
             return ({"move": [dx / gap, dy / gap], "brake": True}, False, False)
+
+        # 从补给区南侧缺口绕出：直线出库会蹭到 red_kerb_2 的拐角。
+        if self.supply_exit_stage is not None and moving_goal == self.supply_exit_stage:
+            dx = moving_goal[0] - sentry["x"]
+            dy = moving_goal[1] - sentry["y"]
+            gap = math.hypot(dx, dy)
+            if gap <= max(0.25, self.arrive_radius):
+                return {"move": [0.0, 0.0], "brake": True}, False, False
+            return ({"move": [dx / gap, dy / gap], "brake": True}, False, False)
+
+        # 驱动器在路沿/墙角上可能“速度非零、位移为零”，自身不会脱离：
+        # 3 s 内位移不足 0.35 m 且离目标还远时，向目标两侧交替偏转，
+        # 直到真正走开。否则哨兵会在补给区边沿卡住数百秒。
+        if self.drive_fn is not None and math.hypot(
+                moving_goal[0] - sentry["x"], moving_goal[1] - sentry["y"]) > 1.0:
+            escape = self._pinned_escape(sentry, now, moving_goal)
+            if escape is not None:
+                return escape, False, False
 
         tunnel_action = self.tunnel.step(
             sentry, moving_goal, int(decision.get("task_state", 0))

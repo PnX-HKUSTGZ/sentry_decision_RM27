@@ -77,6 +77,45 @@ class ExecutorContractTest(unittest.TestCase):
             action, _ = Executor(_SDK()).act(_obs(), decision, baseline)
             self.assertEqual(action["fire"], allowed, task)
 
+    def test_supply_exit_stages_south_before_field_goal(self) -> None:
+        obs = _obs()
+        obs["robots"] = [{"slot": 7, "id": "red-7", "x": 1.5, "y": 11.9, "alive": True,
+                          "aim": 0.0, "pitch": 0.0}]
+        # 原始 Arena zones 用 {red_supply: {occupants: [...]}} 表示占区。
+        obs["zones"] = {"red_supply": {"occupants": ["red-7"]}}
+        decision = {
+            "task_state": 1,
+            "nav_goal": {"x": 17.5, "y": 6.0},
+            "nav_action": "navigate",
+            "posture": "move",
+            "actions": [],
+        }
+        action, _ = Executor(_SDK()).act(obs, decision)
+        # 直接出库会蹭 red_kerb_2 的拐角，先向南侧缺口 (2.55, 10.15) 走。
+        self.assertGreater(action["move"][0], 0.2)
+        self.assertLess(action["move"][1], -0.5)
+
+    def test_pinned_drive_escapes_perpendicular(self) -> None:
+        def drive(_sentry, _goal, _obs, _memory, tolerance=0.15):  # noqa: ANN001
+            return {"move": (0.0, 0.35)}  # 速度非零、位移为零的墙角抖动
+
+        obs = _obs()
+        obs["robots"] = [{"slot": 7, "x": 3.11, "y": 10.95, "alive": True, "aim": 0.0, "pitch": 0.0}]
+        decision = {
+            "task_state": 1,
+            "nav_goal": {"x": 17.5, "y": 6.0},
+            "nav_action": "navigate",
+            "posture": "move",
+            "actions": [],
+        }
+        executor = Executor(_SDK(), drive_fn=drive)
+        move = (0.0, 0.35)
+        for step in range(40):  # 3 s 没有位移后应侧向脱离
+            obs["time"] = 10.0 + step * 0.1
+            action, _ = executor.act(obs, decision)
+            move = action["move"]
+        self.assertGreater(abs(move[0]), 0.3, move)
+
     def test_stationary_sentry_spins_hull(self) -> None:
         decision = {
             "task_state": 3,
