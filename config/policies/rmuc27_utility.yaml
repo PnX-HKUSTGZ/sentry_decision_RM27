@@ -44,7 +44,11 @@ utility:
   advantage_time_bonus_decay_s: 300
   advantage_time_bonus_exponent: 1.0
   advantage_filter_tau_s: 1.0
-  reposition_penalty: 3.0
+  # 到点后的任务优先级：先打前哨；交战中让位给 Scan；低血不再占射击位。
+  strike_hold_bonus: 1.2
+  gain_scan_bonus: 2.0
+  engaged_scan_bonus: 2.5
+  strike_low_hp_penalty: 1.5
   # 点位战略权重：own 半场为负，enemy 半场为正，乘以 advantage。
   point_weight:
     own_base_supply: -0.1
@@ -54,7 +58,6 @@ utility:
     own_outpost_front: -0.4
     enemy_outpost_buff: 0.7
     enemy_outpost_side: 1.2
-    enemy_outpost_opposite: 0.9
     enemy_outpost_front: 0.5
 
 resource:

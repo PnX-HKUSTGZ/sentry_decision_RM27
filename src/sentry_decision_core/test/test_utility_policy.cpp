@@ -36,8 +36,6 @@ PolicyConfig make_config() {
   config.points["own_outpost_front"] = Point2D{1.0, 0.0, 0.0};
   config.points["enemy_outpost_side"] = Point2D{-2.0, 2.0, 0.0};
   config.point_radius["enemy_outpost_side"] = 0.5;
-  config.points["enemy_outpost_opposite"] = Point2D{-2.0, -2.0, 0.0};
-  config.point_radius["enemy_outpost_opposite"] = 0.5;
   config.points["enemy_outpost_front"] = Point2D{-1.0, 0.0, 0.0};
   config.points["highland_area_center"] = Point2D{2.0, 2.0, 0.0};
   config.point_radius["highland_area_center"] = 0.5;
@@ -60,7 +58,6 @@ PolicyConfig make_aggressive_config() {
   config.numbers["utility.advantage_base_weight"] = 0.35;
   config.numbers["utility.advantage_outpost_weight"] = 0.35;
   config.numbers["utility.advantage_control_weight"] = 0.15;
-  config.numbers["utility.reposition_penalty"] = 3.0;
   return config;
 }
 
@@ -169,6 +166,28 @@ void test_own_highland_does_not_hop_to_other_highland() {
   const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
   CHECK(plan.call.has_value());
   CHECK(!(plan.call->task == "Navigate" && target_of(plan).rfind("own_outpost_", 0) == 0));
+}
+
+void test_engaged_switches_outpost_to_scan() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方 side 打击点
+  world.upstream.game_time_remaining = 420;
+
+  TaskSnapshot active;
+  active.task = "Outpost";
+  active.status = TaskStatus::kRunning;
+  active.call = TaskCall{"Outpost", OutpostParams{Side::kEnemy}, Duration{0}};
+
+  TaskPlan plan = policy.decide(world, active, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Outpost");
+
+  // 受攻击后应立刻从拆前哨切到 Scan。
+  world.engagement.engaged = true;
+  plan = policy.decide(world, active, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Scan");
 }
 
 void test_invalid_own_buff_moves_to_highland() {
@@ -393,7 +412,7 @@ void test_front_prefers_highland_when_capture_needed() {
   CHECK(plan.call.has_value());
   CHECK(plan.call->task == "Navigate");
   const std::string target = target_of(plan);
-  CHECK(target == "enemy_outpost_side" || target == "enemy_outpost_opposite");
+  CHECK(target == "enemy_outpost_side");
 }
 
 void test_front_finishes_low_hp_outpost() {
@@ -420,7 +439,7 @@ void test_destroyed_enemy_outpost_is_contested() {
   CHECK(plan.call.has_value());
   CHECK(plan.call->task == "Navigate");
   const std::string target = target_of(plan);
-  CHECK(target == "enemy_outpost_side" || target == "enemy_outpost_opposite");
+  CHECK(target == "enemy_outpost_side");
 }
 
 void test_low_ammo_overrides_enemy_outpost_attack() {
@@ -540,7 +559,6 @@ void test_advantage_bias_prefers_enemy_side() {
   PolicyConfig config = make_config();
   config.numbers["utility.advantage_prior"] = 0.5;
   config.numbers["utility.point_weight.enemy_outpost_side"] = 1.2;
-  config.numbers["utility.point_weight.enemy_outpost_opposite"] = 0.8;
   UtilityTaskPolicy policy(config);
   WorldState world = make_world(0.0, 0.0);
   world.upstream.game_time_remaining = 420;  // 避免免费补给批次干扰
@@ -577,6 +595,7 @@ int main() {
   test_enemy_outpost_attack_from_highland();
   test_front_prefers_highland_when_capture_needed();
   test_front_finishes_low_hp_outpost();
+  test_engaged_switches_outpost_to_scan();
   test_destroyed_enemy_outpost_is_contested();
   test_damaged_at_base_heals_after_ammo();
   test_low_ammo_at_base_stays_for_local_exchange();

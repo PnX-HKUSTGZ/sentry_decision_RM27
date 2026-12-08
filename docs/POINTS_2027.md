@@ -13,7 +13,7 @@
 - `own_base_supply`、`own_outpost_buff` 等区域点的第 4 位是区域半径；`front` 等纯打击点填 0 或省略；`side` / `opposite` 同时是高地增益点，填 0.5。
 - 导航到达半径由 `Navigate.arrive_radius` 决定（默认 0.2 m），不复用区域半径。
 
-## 2. 点位清单（14 个）
+## 2. 点位清单（13 个）
 
 | 名称 | 类别 | 语义 |
 |---|---|---|
@@ -27,15 +27,14 @@
 | `own_outpost_side` | strike_highland | 己方前哨站侧方打击点：同侧高地增益点内，较近但危险；半径 0.5 m |
 | `enemy_outpost_side` | strike_highland | 对方前哨站侧方打击点：同侧高地增益点内，较近但危险；半径 0.5 m |
 | `own_outpost_opposite` | strike_highland | 己方半场高地远侧打击点：与 `own_outpost_side` 同属己方高地增益区；半径 0.5 m |
-| `enemy_outpost_opposite` | strike_highland | 敌方半场高地远侧打击点：与 `enemy_outpost_side` 同属敌方高地增益区；半径 0.5 m |
 | `highland_area_center` | highland_area | 中央高地区域；用于判断哨兵是否处于高地回血范围，半径 5 m |
 | `highland_area_enemy` | highland_area | 敌方高地区域；与中央高地一起决定是否去敌方前哨站增益点回血，半径 3 m |
 | `highland_area_our` | highland_area | 己方高地区域；与中央高地一起决定是否去己方前哨站增益点回血，半径 3 m |
 
 > `side` 和 `opposite` 都在高地增益点内，享有 25% 防御增益，并可作为前哨阵地的占点输入；`front` 不在增益点内。
 > 前哨站增益点只在前哨站存活且己方完全控制时有效；被击毁或失去完全控制后，应改用中央高地增益点。
-> 仿真中己方高地为 `own_outpost_side` + `own_outpost_opposite`，敌方高地为 `enemy_outpost_side` + `enemy_outpost_opposite`，半径均 0.5 m。
-> 四个 `*_outpost_front/side/opposite` 都是打击点，不需要区域半径。
+> 仿真中己方高地为 `own_outpost_side` + `own_outpost_opposite`；敌方高地只有 `enemy_outpost_side`（原 `enemy_outpost_opposite` 已删除）。
+> 五个 `*_outpost_front/side/opposite` 都是打击点，不需要区域半径。
 > 名称前缀 `own_` / `enemy_` 表示该点所在的半场：`own_` 在己方半场，`enemy_` 在敌方半场。
 > `*_outpost_side` 靠近该半场前哨站，`*_outpost_opposite` 位于同一半场高地的远端；两者同属该半场高地增益区。
 > `highland_area_*` 只用于 `Heal` 回血点判断：中心区域 + 敌方区域 → 可去敌方前哨增益点；中心区域 + 己方区域 → 可去己方前哨增益点；否则回基地。
@@ -94,7 +93,6 @@ points:
   own_outpost_side:     [x, y, yaw]
   enemy_outpost_side:   [x, y, yaw]
   own_outpost_opposite: [x, y, yaw]
-  enemy_outpost_opposite: [x, y, yaw]
   highland_area_center:  [x, y, yaw, radius]
   highland_area_enemy:   [x, y, yaw, radius]
   highland_area_our:     [x, y, yaw, radius]
@@ -104,7 +102,7 @@ points:
 
 | Task | 允许的点 |
 |---|---|
-| `Navigate` | 以上任意 14 个点 |
+| `Navigate` | 以上任意 13 个点 |
 | `Heal` | `own_base_supply`、`own_outpost_buff` 或 `enemy_outpost_buff`（后两者要求己方完全控制） |
 | `Resource` | `own_base_supply`、`own_outpost_buff` 或 `enemy_outpost_buff`（后两者要求己方完全控制且前哨站存活） |
 
@@ -113,7 +111,7 @@ points:
 
 ## 6. 当前状态
 
-- `config/maps/RMUC27.yaml` 已完成 14 个命名点标定，并作为 `config/profiles.yaml` 的默认地图。
+- `config/maps/RMUC27.yaml` 已完成 13 个命名点标定，并作为 `config/profiles.yaml` 的默认地图。
 - `config/sim.yaml` 已同步使用 RMUC27 的补给区 / 增益点。
 - `RosIoNode` 参数 `own_color`（red/blue）用于把 2027 R/B 事件位映射为 own/enemy。
 - RMUC26 地图仅保留为历史配置，不再作为默认入口。

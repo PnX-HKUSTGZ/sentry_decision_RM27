@@ -29,7 +29,6 @@ PARAMS = {
     "utility.outpost_calm_bonus": (0.0, 2.0),
     "utility.outpost_low_hp_bonus": (0.0, 3.0),
     "utility.point_weight.enemy_outpost_side": (0.0, 2.0),
-    "utility.point_weight.enemy_outpost_opposite": (0.0, 2.0),
     "utility.point_weight.enemy_outpost_front": (0.0, 1.5),
     "utility.point_weight.own_outpost_buff": (-1.5, 0.0),
     "utility.point_weight.own_outpost_side": (-1.5, 0.0),
@@ -43,7 +42,6 @@ POINT_KEYS = (
     "own_outpost_front",
     "enemy_outpost_buff",
     "enemy_outpost_side",
-    "enemy_outpost_opposite",
     "enemy_outpost_front",
 )
 
@@ -57,7 +55,6 @@ NEUTRAL.update({
     "utility.outpost_low_hp_bonus": 0.0,
     "utility.outpost_calm_bonus": 0.0,
     "utility.outpost_early_penalty": 0.0,
-    "utility.reposition_penalty": 10.0,
     **{f"utility.point_weight.{key}": 0.0 for key in POINT_KEYS},
 })
 

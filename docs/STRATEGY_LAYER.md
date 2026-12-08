@@ -473,7 +473,7 @@ using Strategy = std::function<TaskPlan(
 - 动作层无固定周期：事件触发；无事件时最长 1 s 触发一次。`TaskRuntime` 仍为 `10–20 Hz`。
 - 打断默认允许；仅特定任务不可中断，由任务级 `Task::can_abort()` 决定；不设 `min_commit` / `abort_if` / `lease`。
 - 主任务栏每时刻最多一个 active Task；`Resource` 由独立辅助栏执行，远程兑换暂不做。
-- 所有点位使用 [POINTS_2027.md](POINTS_2027.md) 的 14 个命名点；Task 层只看到 `own` / `enemy`，红蓝映射只在 IO / Belief 做一次。
+- 所有点位使用 [POINTS_2027.md](POINTS_2027.md) 的 13 个命名点；Task 层只看到 `own` / `enemy`，红蓝映射只在 IO / Belief 做一次。
 - `HistoryView` 只保留上一次任务及结果；`TacticalMode` 完全删除，调试改用 `task_state`。
 - 所有 Task 不做内部重试；失败/超时交给动作层。裁判兑换类任务只设 5 s 检测窗口，不重发。`ActionDispatcher` 已改为单次发送，旧重试字段已删除。
 - `Scan` / `Outpost` 是同级、互斥的 state-only 主任务；`Outpost` 不含导航。

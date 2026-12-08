@@ -20,7 +20,7 @@
 - 仿真控制新增「己方前哨 / 对方前哨」快捷行：切换完全 / 临时 / 未控制，以及敌方占点 / 离开。
 - 仿真裁判 2027 前哨控制：增益点 5 s 占点、击毁后的完全 / 临时控制转换、前哨站 500 血重建，以及前哨站增益点按补给区 50% 速率回血（不领免费发弹量）。
 - 仿真前哨站归属：`OutpostControlState.owner_is_us`；只有完全控制换到另一方时才重建 500 血，同方恢复不重建。
-- 仿真中央高地增益点：`own_outpost_side` + `own_outpost_opposite` 并入己方前哨占点，`enemy_outpost_side` + `enemy_outpost_opposite` 并入敌方前哨占点，半径 0.5 m。
+- 仿真中央高地增益点：`own_outpost_side` + `own_outpost_opposite` 并入己方前哨占点，`enemy_outpost_side` 并入敌方前哨占点，半径 0.5 m。
 - 决策层前哨站归属 belief：`OutpostOwner`、`WorldState.upstream.our_outpost_owner/enemy_outpost_owner`；HP 上升视为重建并反转归属，1 s 后用 full 控制方校正。
 - 独立 `ResourceController` 辅助栏：自己的状态机 / 配置 / 快照，不占主任务栏、不产生 `DecisionEpoch`，主栏有 action 时让位。
 - 面板增加 Resource 辅助栏显示；Resource 配置新增低弹阈值、批量、保留金币、驻留与重试冷却。
@@ -45,6 +45,8 @@
 
 ### Changed
 
+- `Outpost` / `Scan` 增加到点优先级：站在打击点时 `Outpost` 加固定“射击位”分；交战中 `Outpost` 降分、`Scan` 加分，下一拍从拆前哨切回交战；低血时不再占射击位。
+- 删除 `enemy_outpost_opposite` 点位（原 (15.737, 11.572)，蓝半场北侧）：地图、仿真增益区、策略候选和点位权重一并移除。
 - 重命名两个高地“对面”打击点：原 `own_outpost_opposite`（实际在敌方半场）改为 `enemy_outpost_opposite`，原 `enemy_outpost_opposite`（实际在己方半场）改为 `own_outpost_opposite`。现在 `own_` / `enemy_` 前缀统一表示点所在半场，按名字前缀判断半场的打分和重定位惩罚不再错位。
 - 所有 Task 不重试；裁判兑换类任务只设 5 s 检测窗口。
 - `Heal`：基地补给区按每分钟 100 发累积确认；前哨站只回血。

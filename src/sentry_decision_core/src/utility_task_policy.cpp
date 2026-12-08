@@ -116,8 +116,17 @@ UtilityTaskPolicy::UtilityTaskPolicy(const PolicyConfig& config) : config_(confi
   if (const auto value = config_.number("utility.advantage_control_weight")) {
     advantage_control_weight_ = std::max(0.0, *value);
   }
-  if (const auto value = config_.number("utility.reposition_penalty")) {
-    reposition_penalty_ = std::max(0.0, *value);
+  if (const auto value = config_.number("utility.strike_hold_bonus")) {
+    strike_hold_bonus_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.gain_scan_bonus")) {
+    gain_scan_bonus_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.engaged_scan_bonus")) {
+    engaged_scan_bonus_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.strike_low_hp_penalty")) {
+    strike_low_hp_penalty_ = std::max(0.0, *value);
   }
 
   // 点位战略权重：默认 0，生产 profile 显式启用。
@@ -129,7 +138,6 @@ UtilityTaskPolicy::UtilityTaskPolicy(const PolicyConfig& config) : config_(confi
       {point_name(points2027::kOwnOutpostOpposite), 0.0},
       {point_name(points2027::kOwnOutpostFront), 0.0},
       {point_name(points2027::kEnemyOutpostSide), 0.0},
-      {point_name(points2027::kEnemyOutpostOpposite), 0.0},
       {point_name(points2027::kEnemyOutpostFront), 0.0},
   };
   for (auto& [name, weight] : point_weight_) {
@@ -187,8 +195,7 @@ double UtilityTaskPolicy::nearest_strike_distance(const WorldState& world, Side 
 bool UtilityTaskPolicy::is_highland(const std::string& name) const {
   return name == point_name(points2027::kOwnOutpostSide) ||
          name == point_name(points2027::kEnemyOutpostSide) ||
-         name == point_name(points2027::kOwnOutpostOpposite) ||
-         name == point_name(points2027::kEnemyOutpostOpposite);
+         name == point_name(points2027::kOwnOutpostOpposite);
 }
 
 bool UtilityTaskPolicy::is_buff(const std::string& name) const {
@@ -338,8 +345,7 @@ double UtilityTaskPolicy::score_navigate(const WorldState& world, const Context&
                 : 3.4 * context.own_risk + 1.4 * context.own_attack + 0.5;
   } else if (point == point_name(points2027::kOwnOutpostFront)) {
     value = context.own_attack > 0.0 ? 0.8 * context.own_attack : 0.15;
-  } else if (point == point_name(points2027::kEnemyOutpostSide) ||
-             point == point_name(points2027::kEnemyOutpostOpposite)) {
+  } else if (point == point_name(points2027::kEnemyOutpostSide)) {
     if (context.enemy_attack > 0.0) {
       value = 1.8 * context.enemy_attack + 0.6 * context.enemy_hold + 0.3;
     } else if (context.enemy_convert > 0.0) {
@@ -351,6 +357,20 @@ double UtilityTaskPolicy::score_navigate(const WorldState& world, const Context&
     value = context.enemy_attack > 0.0 ? 0.75 * context.enemy_attack : 0.15;
   } else {
     return -1.0e6;
+  }
+
+  // 已经在同一块高地增益区时，去区内另一个点的“到达价值”已经兑现，不再重复计入；
+  // 否则它会在到点那一拍压过真正的到点任务（Outpost / Scan），造成 1–2 s 来回换点。
+  const bool at_own_highland = at_point(world, point_name(points2027::kOwnOutpostSide), 0.5) ||
+                               at_point(world, point_name(points2027::kOwnOutpostOpposite), 0.5);
+  const bool at_enemy_highland =
+      at_point(world, point_name(points2027::kEnemyOutpostSide), 0.5);
+  const bool target_own_highland = point == point_name(points2027::kOwnOutpostSide) ||
+                                   point == point_name(points2027::kOwnOutpostOpposite);
+  const bool target_enemy_highland = point == point_name(points2027::kEnemyOutpostSide);
+  if ((at_own_highland && target_own_highland) ||
+      (at_enemy_highland && target_enemy_highland)) {
+    value *= 0.25;
   }
 
   // 己方半场有风险时，不要过度深入敌方半场。
@@ -395,6 +415,7 @@ double UtilityTaskPolicy::score_heal(const WorldState& world, const Context& con
 double UtilityTaskPolicy::score_outpost(const WorldState& world, const Context& context, Side side,
                                         const TaskCall& /*call*/) const {
   const auto& up = world.upstream;
+  const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
   const int hp = outpost_hp(world, side);
   const auto control = outpost_control(world, side);
   const auto owner = outpost_owner(world, side);
@@ -424,6 +445,8 @@ double UtilityTaskPolicy::score_outpost(const WorldState& world, const Context& 
   const bool at_front = at_point(world, prefix + "front", attack_radius_);
   if (at_highland) {
     value += need_capture ? 0.55 : 0.25;
+    // 已经站到打击位：优先开火，而不是在同区再换一个导航点。
+    value += strike_hold_bonus_;
   }
   if (at_front) {
     // front 只适合收尾；满血/高血量且需要占点时，优先转到高地。
@@ -453,6 +476,10 @@ double UtilityTaskPolicy::score_outpost(const WorldState& world, const Context& 
                clamp01((outpost_low_hp_ratio_ - hp_ratio) / outpost_low_hp_ratio_);
     }
   }
+  // 低血时不再占住射击位（<200 已由 critical_hp 强制 Heal，这里覆盖 200–240）。
+  if (up.self_hp < max_hp * 0.6) {
+    value -= strike_low_hp_penalty_;
+  }
   return value;
 }
 
@@ -461,53 +488,47 @@ double UtilityTaskPolicy::score_scan(const WorldState& world, const Context& con
   const auto& up = world.upstream;
   const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
   const double hp_need = clamp01(1.0 - static_cast<double>(up.self_hp) / std::max(1, max_hp));
-
+  // 站到打击位附近（被击退 1 m 内）仍算“在打这个点”，否则 Scan 会在
+  // 0.5 m 边界上从高分直接掉到 0.3，打不出“受攻击立刻切 Scan”。
+  constexpr double kHoldRadius = 1.0;
+  const bool at_own_highland =
+      at_point(world, point_name(points2027::kOwnOutpostSide), kHoldRadius) ||
+      at_point(world, point_name(points2027::kOwnOutpostOpposite), kHoldRadius);
+  const bool at_enemy_highland =
+      at_point(world, point_name(points2027::kEnemyOutpostSide), kHoldRadius);
+  double value = 0.3;
   if (at_point(world, point_name(points2027::kOwnOutpostBuff), 0.5) && context.own_full &&
       context.own_alive) {
-    return 2.0 * context.own_hold + 0.8 * context.own_risk + 0.4 * hp_need + 0.5;
+    value = 2.0 * context.own_hold + 0.8 * context.own_risk + 0.4 * hp_need + 0.5;
+  } else if (at_point(world, point_name(points2027::kEnemyOutpostBuff), 0.5) &&
+             context.enemy_full && context.enemy_alive) {
+    value = 1.9 * context.enemy_hold + 0.4 * hp_need + 0.4 - 0.6 * context.own_risk;
+  } else if (at_own_highland) {
+    value = 2.0 * context.own_risk + 0.8 * context.own_attack + 0.35;
+  } else if (at_enemy_highland) {
+    value = 1.2 * context.enemy_attack + 1.6 * context.enemy_convert + 1.4 * context.enemy_hold +
+            0.3 - 0.7 * context.own_risk;
   }
-  if (at_point(world, point_name(points2027::kEnemyOutpostBuff), 0.5) && context.enemy_full &&
-      context.enemy_alive) {
-    return 1.9 * context.enemy_hold + 0.4 * hp_need + 0.4 - 0.6 * context.own_risk;
+  // 已经站到高地增益区：驻留分数要盖过同区的其它 Navigate；交战时进一步提高，
+  // 让 Outpost 立刻让位给 Scan。
+  if (at_own_highland || at_enemy_highland) {
+    value += gain_scan_bonus_;
+    if (context.engaged) {
+      value += engaged_scan_bonus_;
+    }
   }
-  if (at_point(world, point_name(points2027::kOwnOutpostSide), 0.5) ||
-      at_point(world, point_name(points2027::kOwnOutpostOpposite), 0.5)) {
-    return 2.0 * context.own_risk + 0.8 * context.own_attack + 0.35;
-  }
-  if (at_point(world, point_name(points2027::kEnemyOutpostSide), 0.5) ||
-      at_point(world, point_name(points2027::kEnemyOutpostOpposite), 0.5)) {
-    return 1.2 * context.enemy_attack + 1.6 * context.enemy_convert + 1.4 * context.enemy_hold +
-           0.3 - 0.7 * context.own_risk;
-  }
-  return 0.3;
+  return value;
 }
 
 void UtilityTaskPolicy::add_navigate_candidates(const WorldState& world, const Context& context,
                                                 std::vector<Candidate>* out) const {
-  const bool at_own_highland = at_point(world, point_name(points2027::kOwnOutpostSide), 0.5) ||
-                               at_point(world, point_name(points2027::kOwnOutpostOpposite), 0.5);
-  const bool at_own_buff_valid = at_point(world, point_name(points2027::kOwnOutpostBuff), 0.5) &&
-                                 context.own_full && context.own_alive;
-  const bool at_enemy_highland =
-      at_point(world, point_name(points2027::kEnemyOutpostSide), 0.5) ||
-      at_point(world, point_name(points2027::kEnemyOutpostOpposite), 0.5);
-  const bool at_enemy_buff_valid =
-      at_point(world, point_name(points2027::kEnemyOutpostBuff), 0.5) && context.enemy_full &&
-      context.enemy_alive;
-  const bool at_own_gain = at_own_highland || at_own_buff_valid;
-  const bool at_enemy_gain = at_enemy_highland || at_enemy_buff_valid;
-
   const std::vector<std::string> points = {
       point_name(points2027::kOwnBaseSupply),      point_name(points2027::kOwnOutpostBuff),
       point_name(points2027::kEnemyOutpostBuff),   point_name(points2027::kOwnOutpostSide),
       point_name(points2027::kOwnOutpostOpposite), point_name(points2027::kOwnOutpostFront),
-      point_name(points2027::kEnemyOutpostSide),   point_name(points2027::kEnemyOutpostOpposite),
-      point_name(points2027::kEnemyOutpostFront),
+      point_name(points2027::kEnemyOutpostSide),   point_name(points2027::kEnemyOutpostFront),
   };
   const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
-  // 己方高地受威胁时，重定位成本不能压住回防：否则会在 own gain 上把
-  // own 点位扣 3 分，反而让 enemy side 赢回去，形成跨半场来回摆。
-  const bool own_contested = context.own_risk > 0.01 || !context.own_full;
   for (const auto& point : points) {
     if (!valid_point(point)) {
       continue;
@@ -522,19 +543,6 @@ void UtilityTaskPolicy::add_navigate_candidates(const WorldState& world, const C
     }
     TaskCall call{"Navigate", NavigateParams{point, 0.2}, kNavigateTimeout};
     double score = score_navigate(world, context, point, call);
-    // 已站在同一阵地时，允许点位权重把它换到另一个增益点，但加一点
-    // 重定位成本，避免 opposite/side 之间来回抖。
-    if (at_own_gain && point.rfind("own_outpost_", 0) == 0) {
-      score -= reposition_penalty_;
-    }
-    if (at_enemy_gain && point.rfind("enemy_outpost_", 0) == 0) {
-      score -= reposition_penalty_;
-    }
-    // 己方高地受威胁时，不要再用同一个重定位成本把哨兵往敌方 side 推；
-    // 否则会出现 own gain ↔ enemy side 的跨半场摆动。
-    if (own_contested && point.rfind("enemy_outpost_", 0) == 0) {
-      score -= reposition_penalty_;
-    }
     if (score > -1.0e5) {
       out->push_back(Candidate{call, score, "navigate " + point});
     }
@@ -601,6 +609,10 @@ void UtilityTaskPolicy::add_heal_candidates(const WorldState& world, const Conte
 void UtilityTaskPolicy::add_outpost_candidates(const WorldState& world, const Context& context,
                                                std::vector<Candidate>* out) const {
   for (Side side : {Side::kOwn, Side::kEnemy}) {
+    // 被攻击时立刻让位给 Scan：不要站桩拆前哨。
+    if (context.engaged) {
+      continue;
+    }
     const int hp = outpost_hp(world, side);
     const auto owner = outpost_owner(world, side);
     if (owner != OutpostOwner::kEnemy || hp <= 0 || !near_any_strike(world, side)) {

@@ -89,7 +89,12 @@ class Bridge {
     const json nav = request.value("nav", json::object());
     navigation_.set_feedback(nav.value("reached", false), nav.value("failed", false));
 
-    const sentry_decision::WorldState world = world_model_->snapshot(now);
+    // 拆前哨时的开火会扣弹，但那不是与机器人交战；只在该任务之外把开火算作交战。
+    const auto active = runner_->snapshot();
+    const bool on_outpost = active.has_value() &&
+                            active->status == sentry_decision::TaskStatus::kRunning &&
+                            active->task == "Outpost";
+    const sentry_decision::WorldState world = world_model_->snapshot(now, !on_outpost);
     runner_->tick(world, now);
 
     json last_result = nullptr;
