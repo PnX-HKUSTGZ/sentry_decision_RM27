@@ -46,7 +46,7 @@ utility:
   advantage_filter_tau_s: 1.0
   # 到点后的任务优先级：先打前哨；交战中让位给 Scan；低血不再占射击位。
   strike_hold_bonus: 1.2
-  gain_scan_bonus: 2.0
+  gain_hold_bonus: 2.0
   engaged_scan_bonus: 2.5
   strike_low_hp_penalty: 1.5
   # 点位战略权重：own 半场为负，enemy 半场为正，乘以 advantage。

@@ -61,7 +61,7 @@
 
 ### Fixed
 
-- 站在敌方 side、未交战且敌方前哨可攻击时，`Scan` 不再因为高地驻留加成压过 `Outpost`；此前会出现哨兵在 side 空站 20+ s 不打前哨。
+- 高地驻留加成改为 `Outpost` / `Scan` 共用；己方前哨完全控制时 `Outpost` 也拿这份加成，避免同位置 `Scan` 压过 `Outpost` 而空站不打前哨。
 - 无头评估把 `--duration` 通过 `--match-duration` 传给 bridge，覆盖策略配置里的 `match.duration_s`。此前 180 s 测试仍按 420 s 计算免费补给批次，导致半血、弹药充足时误判有免费弹并提前回城。
 - 重置后 `nav.reached` / `nav.failed` 残留，下一次 `Navigate` 会误判“导航已结束但不在到达半径内”并反复失败；现在取消目标时清空旧结果。
 - 低弹且已在基地时策略反复选择 `Heal`（满血立即成功），任务态反复回到 `idle` 且弹药不增加；现在买弹由独立 Resource 辅助栏处理，主栏不再因此空转。

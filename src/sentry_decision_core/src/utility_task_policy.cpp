@@ -119,8 +119,8 @@ UtilityTaskPolicy::UtilityTaskPolicy(const PolicyConfig& config) : config_(confi
   if (const auto value = config_.number("utility.strike_hold_bonus")) {
     strike_hold_bonus_ = std::max(0.0, *value);
   }
-  if (const auto value = config_.number("utility.gain_scan_bonus")) {
-    gain_scan_bonus_ = std::max(0.0, *value);
+  if (const auto value = config_.number("utility.gain_hold_bonus")) {
+    gain_hold_bonus_ = std::max(0.0, *value);
   }
   if (const auto value = config_.number("utility.engaged_scan_bonus")) {
     engaged_scan_bonus_ = std::max(0.0, *value);
@@ -447,6 +447,11 @@ double UtilityTaskPolicy::score_outpost(const WorldState& world, const Context& 
     value += need_capture ? 0.55 : 0.25;
     // 已经站到打击位：优先开火，而不是在同区再换一个导航点。
     value += strike_hold_bonus_;
+    // 与 Scan 共用同一个“已在增益区”的驻留加成，避免同位置 Scan 反而压过 Outpost。
+    // 己方前哨不在完全控制时，回防优先，不拿这个驻留加成。
+    if (context.own_full) {
+      value += gain_hold_bonus_;
+    }
   }
   if (at_front) {
     // front 只适合收尾；满血/高血量且需要占点时，优先转到高地。
@@ -512,15 +517,7 @@ double UtilityTaskPolicy::score_scan(const WorldState& world, const Context& con
   // 已经站到高地增益区：驻留分数要盖过同区的其它 Navigate；交战时进一步提高，
   // 让 Outpost 立刻让位给 Scan。
   if (at_own_highland || at_enemy_highland) {
-    // 敌方前哨可打且当前没交战时，把驻留加成去掉，让 Outpost 优先级更高；
-    // 否则会出现站在 side、没被打、也没瞄人，却一直 Scan 不打前哨。
-    const bool enemy_outpost_targetable =
-        at_enemy_highland && !context.engaged &&
-        outpost_owner(world, Side::kEnemy) == OutpostOwner::kEnemy &&
-        outpost_hp(world, Side::kEnemy) > 0;
-    if (!enemy_outpost_targetable) {
-      value += gain_scan_bonus_;
-    }
+    value += gain_hold_bonus_;
     if (context.engaged) {
       value += engaged_scan_bonus_;
     }

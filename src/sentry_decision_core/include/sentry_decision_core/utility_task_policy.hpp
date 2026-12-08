@@ -102,7 +102,7 @@ class UtilityTaskPolicy : public TaskPolicy {
   double advantage_outpost_weight_ = 0.0;
   double advantage_control_weight_ = 0.0;
   double strike_hold_bonus_ = 1.2;      // 到达打击点后优先开火，而不是在同区换位
-  double gain_scan_bonus_ = 2.0;        // 已在增益区时 Scan 的驻留加成
+  double gain_hold_bonus_ = 2.0;        // 已在增益区时 Outpost/Scan 共用的驻留加成
   double engaged_scan_bonus_ = 2.5;     // 交战中从 Outpost 切到 Scan
   double strike_low_hp_penalty_ = 1.5;    // 低血时不要继续占射击位
   std::map<std::string, double> point_weight_;
