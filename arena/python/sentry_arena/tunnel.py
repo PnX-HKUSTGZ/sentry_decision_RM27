@@ -83,6 +83,10 @@ class TunnelPrelude:
     def _route(self) -> list[tuple[float, float, bool]]:
         return INBOUND_ROUTE if self.mode == "back" else ROUTE
 
+    @staticmethod
+    def _nearest_index(route: list[tuple[float, float, bool]], x: float, y: float) -> int:
+        return min(range(len(route)), key=lambda i: math.hypot(route[i][0] - x, route[i][1] - y))
+
     def _start_for(self, sentry: dict[str, Any],
                    goal: tuple[float, float]) -> str | None:
         x, y = float(sentry["x"]), float(sentry["y"])
@@ -136,6 +140,13 @@ class TunnelPrelude:
             if self.mode is None:
                 return None
             self.active = True
+            if self.mode == "back":
+                # Re-arming from a position already north of the mouth must not
+                # force the first leg (12.65, 12.45); the baseline driver can
+                # loop north and then cross the road bumps.  Start at the
+                # nearest inbound waypoint instead.
+                self.index = self._nearest_index(self._route(), float(sentry["x"]),
+                                                 float(sentry["y"]))
 
         route = self._route()
         if self.index >= len(route):

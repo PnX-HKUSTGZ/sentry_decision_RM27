@@ -66,8 +66,9 @@ class Bridge {
     upstream_.reset();
     odometry_.reset();
     navigation_.reset();
-    world_model_ =
-        std::make_unique<sentry_decision::WorldModel>(upstream_, odometry_, navigation_, timeouts_);
+    world_model_ = std::make_unique<sentry_decision::WorldModel>(
+        upstream_, odometry_, navigation_, timeouts_,
+        sentry_decision::AdvantageConfig::from_config(config_));
     runner_ = std::make_unique<sentry_decision::TaskRunner>(config_, max_hp_, match_duration_);
     safety_ = std::make_unique<sentry_decision::SafetySupervisor>(safety_limits_);
     dispatcher_.reset();

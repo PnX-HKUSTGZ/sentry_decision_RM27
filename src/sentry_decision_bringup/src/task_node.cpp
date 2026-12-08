@@ -120,7 +120,8 @@ class TaskDecisionNode : public rclcpp::Node {
                    const sentry_decision::PolicyConfig& config, int max_hp, Duration match_duration)
       : Node("sentry_task_decision"),
         io_(std::move(io)),
-        world_model_(*io_, *io_, *io_, sentry_decision_bringup::timeouts_from_config(&config)),
+        world_model_(*io_, *io_, *io_, sentry_decision_bringup::timeouts_from_config(&config),
+                     sentry_decision::AdvantageConfig::from_config(config)),
         runner_(config, max_hp, match_duration),
         safety_(sentry_decision_bringup::safety_limits_from_config(&config)),
         state_publisher_(*this),

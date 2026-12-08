@@ -92,6 +92,9 @@ UtilityTaskPolicy::UtilityTaskPolicy(const PolicyConfig& config) : config_(confi
   if (const auto value = config_.number("utility.outpost_early_penalty")) {
     outpost_early_penalty_ = std::max(0.0, *value);
   }
+  if (const auto value = config_.number("utility.outpost_early_distance_min")) {
+    outpost_early_distance_min_ = std::max(0.05, *value);
+  }
   if (const auto value = config_.number("utility.outpost_calm_bonus")) {
     outpost_calm_bonus_ = std::max(0.0, *value);
   }
@@ -173,6 +176,12 @@ bool UtilityTaskPolicy::near_any_strike(const WorldState& world, Side side) cons
   return at_point(world, prefix + "front", attack_radius_) ||
          at_point(world, prefix + "side", attack_radius_) ||
          at_point(world, prefix + "opposite", attack_radius_);
+}
+
+double UtilityTaskPolicy::nearest_strike_distance(const WorldState& world, Side side) const {
+  const std::string prefix = side == Side::kOwn ? "own_outpost_" : "enemy_outpost_";
+  return std::min({distance_to(world, prefix + "front"), distance_to(world, prefix + "side"),
+                   distance_to(world, prefix + "opposite")});
 }
 
 bool UtilityTaskPolicy::is_highland(const std::string& name) const {
@@ -282,10 +291,14 @@ UtilityTaskPolicy::Context UtilityTaskPolicy::make_context(const WorldState& wor
       clamp_value(static_cast<double>(up.our_outpost_hp - up.enemy_outpost_hp) / 1000.0, -1.0, 1.0);
   const double control_diff =
       control_score(up.our_outpost_control) - control_score(up.enemy_outpost_control);
-  context.advantage = clamp_value(advantage_prior_ + advantage_base_weight_ * base_diff +
-                                      advantage_outpost_weight_ * outpost_diff +
-                                      advantage_control_weight_ * control_diff,
-                                  -1.0, 1.0);
+  // 真实运行时由 WorldModel 维护带微观/时间项和滤波的优势度；测试里直接用
+  // 手写 WorldState 时退回宏观项，避免每个用例都要构造完整的 runtime 历史。
+  context.advantage = world.advantage.valid
+                          ? world.advantage.value
+                          : clamp_value(advantage_prior_ + advantage_base_weight_ * base_diff +
+                                            advantage_outpost_weight_ * outpost_diff +
+                                            advantage_control_weight_ * control_diff,
+                                        -1.0, 1.0);
   return context;
 }
 
@@ -343,15 +356,6 @@ double UtilityTaskPolicy::score_navigate(const WorldState& world, const Context&
   // 己方半场有风险时，不要过度深入敌方半场。
   const bool enemy_half = point.rfind("enemy_", 0) == 0;
   if (enemy_half) {
-    // 早段同样抑制「导航到敌方前哨点位」，否则 Outpost 被压住了，
-    // Navigate 仍会把哨兵送过隧道，等于提前进攻。
-    if (point.rfind("enemy_outpost_", 0) == 0) {
-      const int duration = static_cast<int>(config_.number("match.duration_s").value_or(420.0));
-      const int elapsed = std::max(0, duration - up.game_time_remaining);
-      if (static_cast<double>(elapsed) < outpost_attack_after_s_) {
-        value -= outpost_early_penalty_;
-      }
-    }
     value -= 0.7 * context.own_risk;
     if (up.self_hp < 100 || up.self_ammo < 40) {
       value -= 0.35;
@@ -436,7 +440,10 @@ double UtilityTaskPolicy::score_outpost(const WorldState& world, const Context& 
     const int duration = static_cast<int>(config_.number("match.duration_s").value_or(420.0));
     const int elapsed = std::max(0, duration - up.game_time_remaining);
     if (static_cast<double>(elapsed) < outpost_attack_after_s_) {
-      value -= outpost_early_penalty_;
+      // 早段惩罚按到目标前哨的剩余距离衰减：离得越远惩罚越小，避免用一个
+      // 固定的大负数把早期前哨行为整体压死。
+      const double d = std::max(outpost_early_distance_min_, nearest_strike_distance(world, side));
+      value -= outpost_early_penalty_ / (d * d);
     }
     if (!context.engaged) {
       value += outpost_calm_bonus_;

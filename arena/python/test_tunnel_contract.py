@@ -57,6 +57,15 @@ class TunnelContractTest(unittest.TestCase):
         self.assertIsNone(action)
         self.assertFalse(prelude.active)
 
+    def test_return_from_north_of_mouth_starts_at_nearest_waypoint(self) -> None:
+        prelude = TunnelPrelude()
+        action = prelude.step(
+            {"x": 11.46, "y": 12.97, "alive": True, "transform_progress": 1.0},
+            (1.697, 12.592), 5)
+        self.assertIsNotNone(action)
+        self.assertEqual(prelude.mode, "back")
+        self.assertGreaterEqual(prelude.index, 2)
+
     def test_outbound_then_return_then_outbound_again(self) -> None:
         prelude = TunnelPrelude()
         x, y = _follow(prelude, (8.90, 11.35), (12.0, 4.0))

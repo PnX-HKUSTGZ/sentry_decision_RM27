@@ -71,6 +71,7 @@ class UtilityTaskPolicy : public TaskPolicy {
   bool at_point(const WorldState& world, const std::string& name, double radius) const;
   bool inside_area(const WorldState& world, const std::string& name) const;
   bool near_any_strike(const WorldState& world, Side side) const;
+  double nearest_strike_distance(const WorldState& world, Side side) const;
   bool free_supply_ammo_pending(const WorldState& world) const;
   bool is_gain_point(const std::string& name) const;
   bool is_highland(const std::string& name) const;
@@ -92,6 +93,7 @@ class UtilityTaskPolicy : public TaskPolicy {
   // 2027 进攻性调参：由 runtime 状态 + 点位权重控制，不在 policy 内保存历史。
   double outpost_attack_after_s_ = 0.0;
   double outpost_early_penalty_ = 0.0;
+  double outpost_early_distance_min_ = 0.5;
   double outpost_calm_bonus_ = 0.0;
   double outpost_low_hp_bonus_ = 0.0;
   double outpost_low_hp_ratio_ = 0.35;
