@@ -11,9 +11,10 @@ from .tunnel import TunnelPrelude
 
 class Executor:
     def __init__(self, sdk: Any, speed: float = 1.0, arrive_radius: float = 0.15,
-                 drive_fn: Any = None) -> None:
+                 drive_fn: Any = None, start_delay: float = 0.0) -> None:
         self.sdk = sdk
         self.speed = speed
+        self.start_delay = max(0.0, float(start_delay))
         self.arrive_radius = arrive_radius
         self.drive_fn = drive_fn
         self.stuck_memory: dict[str, Any] = {}
@@ -398,7 +399,12 @@ class Executor:
             baseline_action: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, bool]]:
         sentry = next(robot for robot in obs["robots"] if robot["slot"] == 7)
         now = float(obs["time"])
-        nav_action, reached, failed = self._navigation(sentry, obs, decision, now)
+        if sentry.get("alive") and now < self.start_delay:
+            # The 2027 red spawn packs slots 3/4/7 together.  Hold the sentry
+            # briefly so the baseline infantry clears the lane first.
+            nav_action, reached, failed = {"move": [0.0, 0.0], "brake": True}, False, False
+        else:
+            nav_action, reached, failed = self._navigation(sentry, obs, decision, now)
 
         if baseline_action is not None:
             # The baseline is only a combat provider for the Arena sentry.
