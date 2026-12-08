@@ -93,6 +93,28 @@ std::string target_of(const TaskPlan& plan) {
   return {};
 }
 
+// 己方前哨已经回到完全控制、人在己方高地：敌方前哨可打且时间窗已开时，
+// 应该离开己方高地去进攻，而不是靠 Scan 的驻留加成一直占着。
+void test_leave_own_highland_for_enemy_outpost() {
+  const PolicyConfig config = make_aggressive_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(2.0, -2.0);  // 己方高地 opposite
+  world.upstream.game_time_remaining = 205;  // elapsed 215 > 180 窗口
+
+  TaskSnapshot active;
+  active.task = "Scan";
+  active.status = TaskStatus::kRunning;
+  active.call = TaskCall{"Scan", ScanParams{}, Duration{0}};
+
+  const TaskPlan plan = policy.decide(world, active, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task != "Scan");
+  if (plan.call->task == "Navigate") {
+    CHECK(target_of(plan) == "enemy_outpost_side" || target_of(plan) == "enemy_outpost_front" ||
+          target_of(plan) == "enemy_outpost_buff");
+  }
+}
+
 void test_dead_respawns() {
   const PolicyConfig config = make_config();
   UtilityTaskPolicy policy(config);
@@ -632,6 +654,7 @@ int main() {
   test_owned_outpost_is_not_attacked();
   test_enemy_outpost_early_penalty_suppresses_outpost();
   test_advantage_bias_prefers_enemy_side();
+  test_leave_own_highland_for_enemy_outpost();
 
   if (g_failures == 0) {
     std::printf("all utility policy tests passed\n");

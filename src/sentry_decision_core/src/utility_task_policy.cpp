@@ -515,7 +515,18 @@ double UtilityTaskPolicy::score_scan(const WorldState& world, const Context& con
   // 已经站到高地增益区：驻留分数要盖过同区的其它 Navigate；交战时进一步提高，
   // 让 Outpost 立刻让位给 Scan。
   if (at_own_highland || at_enemy_highland) {
-    value += gain_hold_bonus_;
+    // 敌方前哨可打、时间窗已开且当前没交战时，驻留加成让位给“去敌方高地开打”：
+    // 否则站在己方高地的 Scan 会一直压过前往敌方高地的 Navigate，空站不打前哨。
+    const int duration = static_cast<int>(config_.number("match.duration_s").value_or(420.0));
+    const int elapsed = std::max(0, duration - up.game_time_remaining);
+    const bool attack_window_open = static_cast<double>(elapsed) >= outpost_attack_after_s_;
+    const bool enemy_outpost_targetable =
+        !context.engaged && attack_window_open && context.enemy_attack > 0.5 &&
+        outpost_owner(world, Side::kEnemy) == OutpostOwner::kEnemy &&
+        outpost_hp(world, Side::kEnemy) > 0;
+    if (!enemy_outpost_targetable) {
+      value += gain_hold_bonus_;
+    }
     if (context.engaged) {
       value += engaged_scan_bonus_;
     }
