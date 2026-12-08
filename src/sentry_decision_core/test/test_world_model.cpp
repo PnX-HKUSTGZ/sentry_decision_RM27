@@ -288,6 +288,79 @@ void test_navigation_sink() {
   (void)model;
 }
 
+void test_engagement_ignores_outpost_fire() {
+  const TimePoint t0{};
+  FakeUpstream upstream;
+  FakeOdometry odometry;
+  FakeNavigation navigation;
+  WorldModel model = make_owner_model(&upstream, &odometry, &navigation);
+  upstream.state.self_hp = 400;
+  upstream.state.self_ammo = 200;
+
+  const WorldState initial = model.snapshot(t0);
+  CHECK(!initial.engagement.engaged);
+
+  // 非 Outpost 任务下开火 -> 进入交战。
+  upstream.state.stamp = t0 + Duration{100};
+  upstream.state.self_ammo = 190;
+  const WorldState fired = model.snapshot(t0 + Duration{100}, true);
+  CHECK(fired.engagement.engaged);
+
+  // 5 s 内无新交战事件 -> 退出交战。
+  upstream.state.stamp = t0 + Duration{5200};
+  const WorldState cleared = model.snapshot(t0 + Duration{5200}, true);
+  CHECK(!cleared.engagement.engaged);
+
+  // Outpost 任务下开火拆前哨 -> 不算交战。
+  upstream.state.stamp = t0 + Duration{5300};
+  upstream.state.self_ammo = 180;
+  const WorldState outpost_fire = model.snapshot(t0 + Duration{5300}, false);
+  CHECK(!outpost_fire.engagement.engaged);
+
+  // Outpost 任务下被击 -> 仍然算交战。
+  upstream.state.stamp = t0 + Duration{5400};
+  upstream.state.self_hp = 380;
+  const WorldState hit = model.snapshot(t0 + Duration{5400}, false);
+  CHECK(hit.engagement.engaged);
+}
+
+void test_advantage_micro_time_and_filter() {
+  const TimePoint t0{};
+  FakeUpstream upstream;
+  FakeOdometry odometry;
+  FakeNavigation navigation;
+  WorldModel model = make_owner_model(&upstream, &odometry, &navigation);
+  upstream.state.self_hp = 400;
+  upstream.state.self_ammo = 200;
+
+  const WorldState initial = model.snapshot(t0);
+  CHECK(initial.advantage.valid);
+  CHECK(initial.advantage.value > 0.0);
+  CHECK(initial.advantage.time_bonus > 0.0);
+  CHECK(initial.advantage.micro == 0.0);
+
+  upstream.state.stamp = t0 + Duration{1000};
+  upstream.state.self_hp = 200;
+  const WorldState hit = model.snapshot(t0 + Duration{1000});
+  CHECK(hit.advantage.micro < 0.0);
+  CHECK(hit.advantage.value < initial.advantage.value);
+
+  upstream.state.stamp = t0 + Duration{2000};
+  upstream.state.self_hp = 0;
+  const WorldState dead = model.snapshot(t0 + Duration{2000});
+  CHECK(dead.advantage.micro < hit.advantage.micro);
+
+  upstream.state.stamp = t0 + Duration{3000};
+  upstream.state.self_hp = 40;
+  const WorldState revived = model.snapshot(t0 + Duration{3000});
+  CHECK(revived.advantage.micro >= dead.advantage.micro);
+
+  upstream.state.stamp = t0 + Duration{300000};
+  upstream.state.self_hp = 400;
+  const WorldState late = model.snapshot(t0 + Duration{300000});
+  CHECK(late.advantage.time_bonus == 0.0);
+}
+
 }  // namespace
 
 int main() {
@@ -300,6 +373,8 @@ int main() {
   test_outpost_owner_resets_outside_match();
   test_outpost_hp_trend_and_attack_flag();
   test_navigation_sink();
+  test_engagement_ignores_outpost_fire();
+  test_advantage_micro_time_and_filter();
   if (g_failures == 0) {
     std::printf("all core world_model tests passed\n");
     return 0;

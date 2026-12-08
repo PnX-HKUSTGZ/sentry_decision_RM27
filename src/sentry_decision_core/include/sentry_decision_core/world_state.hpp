@@ -100,6 +100,24 @@ struct OutpostTrend {
   bool under_attack = false;  // 最近 1.5 s 内是否观察到掉血
 };
 
+// 由 runtime 维护的交战状态：policy 只读，不自己保存计时器。
+struct EngagementState {
+  bool engaged = false;
+  TimePoint last_target{};
+  TimePoint last_shot{};
+  TimePoint last_damage{};
+};
+
+// 运行时优势度：宏观项由 WorldModel 用当前基地/前哨/控制差计算，微观项
+// 记录哨兵自身受损/阵亡，时间补偿项随比赛推进衰减；三者和经过一阶低通。
+struct AdvantageState {
+  double value = 0.0;
+  double macro = 0.0;
+  double micro = 0.0;
+  double time_bonus = 0.0;
+  bool valid = false;
+};
+
 struct WorldState {
   UpstreamState upstream;
   SelfState self;
@@ -108,6 +126,8 @@ struct WorldState {
   std::vector<AllyRobot> allies;
   OutpostTrend our_outpost_trend;
   OutpostTrend enemy_outpost_trend;
+  EngagementState engagement;
+  AdvantageState advantage;
   // 补给区免费发弹：已确认领取到的最高分钟批次（0 = 尚未领取）。
   // 与 entitled_minutes = floor(elapsed_s / 60) 比较，>= 表示当前累积批次都已领取。
   int supply_claimed_minutes = 0;

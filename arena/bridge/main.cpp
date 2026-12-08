@@ -33,20 +33,30 @@ class StderrSink : public sentry_decision::LogSink {
   }
 };
 
-std::optional<std::string> posture_for(TaskState state) {
+struct PostureCommand {
+  std::string posture;
+  bool enhanced = false;
+};
+
+// 粗糙版姿态优先级：低血防御 > Navigate 移动 > Outpost/Scan 进攻 > 默认防御。
+// 强化进攻还要求枪口已对准，由 executor 用 aim_aligned 再与一次。
+PostureCommand posture_for(TaskState state, int hp, int ammo, int max_hp) {
+  const double hp_ratio = max_hp > 0 ? static_cast<double>(hp) / max_hp : 1.0;
+  if (hp_ratio <= 0.35) {
+    return {"defense", hp_ratio <= 0.15};
+  }
   switch (state) {
     case TaskState::kOutpost:
-      return std::string("attack");
+    case TaskState::kScan:
+      return {"attack", hp_ratio > 0.60 && ammo > 100};
+    case TaskState::kNavigate:
+      return {"move", false};
     case TaskState::kHeal:
     case TaskState::kRespawn:
-      return std::string("defense");
-    case TaskState::kNavigate:
-    case TaskState::kScan:
-      return std::string("move");
     case TaskState::kIdle:
     case TaskState::kResource:
     default:
-      return std::nullopt;
+      return {"defense", false};
   }
 }
 
@@ -66,8 +76,9 @@ class Bridge {
     upstream_.reset();
     odometry_.reset();
     navigation_.reset();
-    world_model_ =
-        std::make_unique<sentry_decision::WorldModel>(upstream_, odometry_, navigation_, timeouts_);
+    world_model_ = std::make_unique<sentry_decision::WorldModel>(
+        upstream_, odometry_, navigation_, timeouts_,
+        sentry_decision::AdvantageConfig::from_config(config_));
     runner_ = std::make_unique<sentry_decision::TaskRunner>(config_, max_hp_, match_duration_);
     safety_ = std::make_unique<sentry_decision::SafetySupervisor>(safety_limits_);
     dispatcher_.reset();
@@ -88,7 +99,12 @@ class Bridge {
     const json nav = request.value("nav", json::object());
     navigation_.set_feedback(nav.value("reached", false), nav.value("failed", false));
 
-    const sentry_decision::WorldState world = world_model_->snapshot(now);
+    // 拆前哨时的开火会扣弹，但那不是与机器人交战；只在该任务之外把开火算作交战。
+    const auto active = runner_->snapshot();
+    const bool on_outpost = active.has_value() &&
+                            active->status == sentry_decision::TaskStatus::kRunning &&
+                            active->task == "Outpost";
+    const sentry_decision::WorldState world = world_model_->snapshot(now, !on_outpost);
     runner_->tick(world, now);
 
     json last_result = nullptr;
@@ -150,9 +166,14 @@ class Bridge {
           {"request_id", action.request_id},
       });
     }
-    response["posture"] = posture_for(safe.output.task_state);
+    const PostureCommand posture = posture_for(safe.output.task_state, world.upstream.self_hp,
+                                               world.upstream.self_ammo, max_hp_);
+    response["posture"] = posture.posture;
+    response["posture_enhanced"] = posture.enhanced;
+    response["game_time_remaining"] = world.upstream.game_time_remaining;
     response["emergency"] = safe.emergency;
     response["reasons"] = safe.reasons;
+    response["rationale"] = runner_->last_rationale();
     response["last_result"] = std::move(last_result);
 
     if (const auto snapshot = runner_->snapshot(); snapshot.has_value()) {
@@ -195,10 +216,13 @@ class Bridge {
 
 int main(int argc, char** argv) {
   std::string config_path = "config/profiles_arena_utility.yaml";
+  double match_duration_s = -1.0;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--config" && i + 1 < argc) {
       config_path = argv[++i];
+    } else if (arg == "--match-duration" && i + 1 < argc) {
+      match_duration_s = std::stod(argv[++i]);
     } else {
       std::cerr << "unknown argument: " << arg << std::endl;
       return 2;
@@ -220,14 +244,18 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  const auto max_hp = loaded.config.number("self.max_hp");
-  const auto duration_s = loaded.config.number("match.duration_s");
+  auto config = loaded.config;
+  if (match_duration_s > 0.0) {
+    config.numbers["match.duration_s"] = match_duration_s;
+  }
+  const auto max_hp = config.number("self.max_hp");
+  const auto duration_s = config.number("match.duration_s");
   if (!max_hp.has_value() || !duration_s.has_value()) {
     std::cerr << "config needs self.max_hp and match.duration_s" << std::endl;
     return 1;
   }
 
-  Bridge bridge(loaded.config, static_cast<int>(*max_hp),
+  Bridge bridge(config, static_cast<int>(*max_hp),
                 Duration{static_cast<std::int64_t>(*duration_s * 1000.0)});
 
   std::cout << R"({"ready":true,"schema":1})" << std::endl;

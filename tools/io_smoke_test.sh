@@ -15,7 +15,26 @@ NODE_BIN="$(ros2 pkg prefix sentry_decision_io)/lib/sentry_decision_io/io_node"
 "${NODE_BIN}" >/tmp/io_node.log 2>&1 &
 NODE_PID=$!
 trap 'kill "${NODE_PID}" 2>/dev/null || true' EXIT
-sleep 2
+
+# ROS 发现是异步的：容器刚起步时 2 s 往往不够，这里轮询到节点出现为止。
+ready=0
+for _ in $(seq 1 20); do
+  if ! kill -0 "${NODE_PID}" 2>/dev/null; then
+    echo "io_node 进程已退出，日志:" >&2
+    cat /tmp/io_node.log >&2
+    exit 1
+  fi
+  if ros2 node list 2>/dev/null | grep -qx '/sentry_decision_io'; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+if [[ "${ready}" -ne 1 ]]; then
+  echo "等待 /sentry_decision_io 超时，io_node 日志:" >&2
+  cat /tmp/io_node.log >&2
+  exit 1
+fi
 
 INFO="$(ros2 node info /sentry_decision_io)"
 echo "${INFO}"

@@ -90,7 +90,7 @@ class ExecutorContractTest(unittest.TestCase):
         self.assertEqual(action["move"], [0.0, 0.0])
         self.assertNotIn("heading", action)
 
-    def test_moving_sentry_does_not_spin_hull(self) -> None:
+    def test_moving_sentry_spins_hull(self) -> None:
         executor = Executor(_SDK())
         executor.drive_fn = lambda *_args, **_kwargs: {"move": (1.0, 0.0)}
         decision = {
@@ -100,7 +100,29 @@ class ExecutorContractTest(unittest.TestCase):
             "actions": [],
         }
         action, _ = executor.act(_obs(), decision)
-        self.assertNotIn("yaw_rate", action)
+        # 2027 哨兵移动时也保持小陀螺；只有折叠过隧道时关闭。
+        self.assertEqual(action["yaw_rate"], 10.0)
+
+    def test_scan_without_aim_falls_back_to_defense(self) -> None:
+        executor = Executor(_SDK())
+        action = executor._posture(
+            {"alive": True, "posture": "attack", "posture_enhanced": True},
+            {"posture": "attack", "posture_enhanced": True, "task": {"id": "Scan"}},
+            10.0,
+        )
+        self.assertEqual(action["posture"], "defense")
+        self.assertFalse(action["posture_enhanced"])
+
+    def test_scan_with_aim_keeps_enhanced_attack(self) -> None:
+        executor = Executor(_SDK())
+        executor.aim_aligned = True
+        action = executor._posture(
+            {"alive": True, "posture": "defense", "posture_enhanced": False},
+            {"posture": "attack", "posture_enhanced": True, "task": {"id": "Scan"}},
+            10.0,
+        )
+        self.assertEqual(action["posture"], "attack")
+        self.assertTrue(action["posture_enhanced"])
 
     def test_highland_recovery_stages_west_before_tunnel(self) -> None:
         executor = Executor(_SDK())

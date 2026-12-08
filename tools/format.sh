@@ -14,5 +14,6 @@ else
   CLANG_ARGS="clang-format -i"
 fi
 
+# CI 检查所有受版本控制的 C++ 文件（包含 arena/bridge），本地保持同样的范围。
 docker run --rm -v "${ROOT}":/ws -w /ws python:3.12-slim bash -lc \
-  "pip install -q 'clang-format==18.1.8' && find src -type f \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 -r ${CLANG_ARGS}"
+  "pip install -q 'clang-format==18.1.8' && find src arena -type f \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 -r ${CLANG_ARGS}"

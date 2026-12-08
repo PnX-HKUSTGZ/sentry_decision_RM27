@@ -54,6 +54,7 @@ void TaskRunner::tick(const WorldState& world, TimePoint now) {
                    world.upstream.game_status != GameStatus::kRunning;
   if (due) {
     TaskPlan plan = policy_->decide(view, runtime_.snapshot(), history_);
+    last_rationale_ = plan.rationale;
     plan.created_at = now;
     plan.valid_for = kPlanValidFor;
     if (plan.call.has_value() && !plan.rationale.empty()) {

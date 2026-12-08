@@ -65,15 +65,45 @@ class TunnelPrelude:
         # Central highland is not the red-side tunnel approach.  Treating it
         # as red side made a revived sentry drive back towards (8.9, 11.35)
         # and press against the own-outpost geometry for the rest of the match.
-        return 9.0 < x < 18.0 and 3.0 < y < 11.4
+        # Keep the own-outpost buff (11.46, 11.33) and the staging strip
+        # north of y=10.8 out of this exclusion; otherwise a revived sentry
+        # that has already reached the buff cannot hand control to the
+        # return tunnel and oscillates in place against the deck geometry.
+        return 9.0 < x < 18.0 and 3.0 < y < 10.8
 
     @staticmethod
     def _goal_is_high(goal: tuple[float, float]) -> bool:
         gx, gy = goal
-        return gx > 10.8 or gy < 10.8
+        # Only east/north goals are high-side.  The red base/spawn is west of
+        # x=9.5 and also has low y, so a plain ``gy < 10.8`` misclassified the
+        # weak-base return goal as highland and sent the sentry into the outbound
+        # tunnel instead of healing at base.
+        return gx > 10.8 or (gx > 9.5 and gy < 10.8)
 
     def _route(self) -> list[tuple[float, float, bool]]:
         return INBOUND_ROUTE if self.mode == "back" else ROUTE
+
+    @staticmethod
+    def _nearest_index(route: list[tuple[float, float, bool]], x: float, y: float) -> int:
+        return min(range(len(route)), key=lambda i: math.hypot(route[i][0] - x, route[i][1] - y))
+
+    @staticmethod
+    def _back_start_index(route: list[tuple[float, float, bool]], x: float, y: float) -> int:
+        """Return entry index for the homeward crossing.
+
+        From the own-outpost buff staging point the nearest inbound waypoint
+        is (12.65, 12.45), east of the staging point; using it makes the
+        sentry drive east first and only then turn west into the tunnel.
+        On the north deck prefer a waypoint west of the current position.
+        """
+        if y > 10.8 and x > 10.6:
+            # 只看折叠段之前的西侧航点；否则欧氏距离会选中洞另一侧的
+            # (9.32, 11.70)，哨兵会直接顶着洞壁往西南推，永远不折叠。
+            limit = next((i for i, wp in enumerate(route) if wp[2]), len(route))
+            west = [i for i in range(limit) if route[i][0] < x - 0.3]
+            if west:
+                return min(west, key=lambda i: math.hypot(route[i][0] - x, route[i][1] - y))
+        return TunnelPrelude._nearest_index(route, x, y)
 
     def _start_for(self, sentry: dict[str, Any],
                    goal: tuple[float, float]) -> str | None:
@@ -128,6 +158,13 @@ class TunnelPrelude:
             if self.mode is None:
                 return None
             self.active = True
+            if self.mode == "back":
+                # Re-arming from a position already north of the mouth must not
+                # force the first leg (12.65, 12.45); the baseline driver can
+                # loop north and then cross the road bumps.  Start at the
+                # nearest inbound waypoint instead.
+                self.index = self._back_start_index(self._route(), float(sentry["x"]),
+                                                    float(sentry["y"]))
 
         route = self._route()
         if self.index >= len(route):

@@ -22,6 +22,7 @@ class BridgeClient:
         config: Path | None = None,
         cwd: Path | None = None,
         stderr_log: Path | None = None,
+        match_duration: float | None = None,
     ) -> None:
         self.binary = Path(binary) if binary else REPO / "arena/build/sentry_arena_bridge"
         self.config = Path(config) if config else REPO / "config/profiles_arena_utility.yaml"
@@ -32,8 +33,11 @@ class BridgeClient:
         if self.stderr_log is not None:
             self.stderr_log.parent.mkdir(parents=True, exist_ok=True)
             self._stderr_file = self.stderr_log.open("w", encoding="utf-8")
+        command = [str(self.binary), "--config", str(self.config)]
+        if match_duration is not None:
+            command += ["--match-duration", str(match_duration)]
         self.process = subprocess.Popen(
-            [str(self.binary), "--config", str(self.config)],
+            command,
             cwd=str(self.cwd),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

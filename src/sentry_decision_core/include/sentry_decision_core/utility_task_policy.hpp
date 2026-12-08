@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -43,6 +44,8 @@ class UtilityTaskPolicy : public TaskPolicy {
     double enemy_convert = 0.0;
     double enemy_hold = 0.0;
     double own_hold = 0.0;
+    bool engaged = false;
+    double advantage = 0.0;
   };
 
   Context make_context(const WorldState& world) const;
@@ -68,12 +71,14 @@ class UtilityTaskPolicy : public TaskPolicy {
   bool at_point(const WorldState& world, const std::string& name, double radius) const;
   bool inside_area(const WorldState& world, const std::string& name) const;
   bool near_any_strike(const WorldState& world, Side side) const;
+  double nearest_strike_distance(const WorldState& world, Side side) const;
   bool free_supply_ammo_pending(const WorldState& world) const;
   bool is_gain_point(const std::string& name) const;
   bool is_highland(const std::string& name) const;
   bool is_buff(const std::string& name) const;
   double distance_to(const WorldState& world, const std::string& name) const;
   double travel_cost(const WorldState& world, const std::string& name) const;
+  double point_weight(const std::string& name) const;
   double outpost_hp_ratio(int hp) const;
 
   const PolicyConfig& config_;
@@ -85,6 +90,22 @@ class UtilityTaskPolicy : public TaskPolicy {
   double switch_penalty_ = 0.35;
   double continue_bonus_ = 0.55;
   double last_call_bonus_ = 0.15;
+  // 2027 进攻性调参：由 runtime 状态 + 点位权重控制，不在 policy 内保存历史。
+  double outpost_attack_after_s_ = 0.0;
+  double outpost_early_penalty_ = 0.0;
+  double outpost_early_distance_min_ = 0.5;
+  double outpost_calm_bonus_ = 0.0;
+  double outpost_low_hp_bonus_ = 0.0;
+  double outpost_low_hp_ratio_ = 0.35;
+  double advantage_prior_ = 0.0;
+  double advantage_base_weight_ = 0.0;
+  double advantage_outpost_weight_ = 0.0;
+  double advantage_control_weight_ = 0.0;
+  double strike_hold_bonus_ = 1.2;      // 到达打击点后优先开火，而不是在同区换位
+  double gain_hold_bonus_ = 2.0;        // 已在增益区时 Outpost/Scan 共用的驻留加成
+  double engaged_scan_bonus_ = 2.5;     // 交战中从 Outpost 切到 Scan
+  double strike_low_hp_penalty_ = 1.5;  // 低血时不要继续占射击位
+  std::map<std::string, double> point_weight_;
 };
 
 }  // namespace sentry_decision

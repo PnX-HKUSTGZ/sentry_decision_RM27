@@ -36,8 +36,6 @@ PolicyConfig make_config() {
   config.points["own_outpost_front"] = Point2D{1.0, 0.0, 0.0};
   config.points["enemy_outpost_side"] = Point2D{-2.0, 2.0, 0.0};
   config.point_radius["enemy_outpost_side"] = 0.5;
-  config.points["enemy_outpost_opposite"] = Point2D{-2.0, -2.0, 0.0};
-  config.point_radius["enemy_outpost_opposite"] = 0.5;
   config.points["enemy_outpost_front"] = Point2D{-1.0, 0.0, 0.0};
   config.points["highland_area_center"] = Point2D{2.0, 2.0, 0.0};
   config.point_radius["highland_area_center"] = 0.5;
@@ -45,6 +43,21 @@ PolicyConfig make_config() {
   config.point_radius["highland_area_our"] = 0.5;
   config.points["highland_area_enemy"] = Point2D{-2.0, 2.0, 0.0};
   config.point_radius["highland_area_enemy"] = 0.5;
+  return config;
+}
+
+// 生产 profile 的进攻性参数；用于覆盖「临时控制」等新增行为。
+PolicyConfig make_aggressive_config() {
+  PolicyConfig config = make_config();
+  config.numbers["utility.outpost_attack_after_s"] = 180.0;
+  config.numbers["utility.outpost_early_penalty"] = 4.0;
+  config.numbers["utility.outpost_calm_bonus"] = 1.0;
+  config.numbers["utility.outpost_low_hp_bonus"] = 2.0;
+  config.numbers["utility.outpost_low_hp_ratio"] = 0.35;
+  config.numbers["utility.advantage_prior"] = 0.25;
+  config.numbers["utility.advantage_base_weight"] = 0.35;
+  config.numbers["utility.advantage_outpost_weight"] = 0.35;
+  config.numbers["utility.advantage_control_weight"] = 0.15;
   return config;
 }
 
@@ -78,6 +91,28 @@ std::string target_of(const TaskPlan& plan) {
     return heal->heal_point;
   }
   return {};
+}
+
+// 己方前哨已经回到完全控制、人在己方高地：敌方前哨可打且时间窗已开时，
+// 应该离开己方高地去进攻，而不是靠 Scan 的驻留加成一直占着。
+void test_leave_own_highland_for_enemy_outpost() {
+  const PolicyConfig config = make_aggressive_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(2.0, -2.0);  // 己方高地 opposite
+  world.upstream.game_time_remaining = 205;  // elapsed 215 > 180 窗口
+
+  TaskSnapshot active;
+  active.task = "Scan";
+  active.status = TaskStatus::kRunning;
+  active.call = TaskCall{"Scan", ScanParams{}, Duration{0}};
+
+  const TaskPlan plan = policy.decide(world, active, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task != "Scan");
+  if (plan.call->task == "Navigate") {
+    CHECK(target_of(plan) == "enemy_outpost_side" || target_of(plan) == "enemy_outpost_front" ||
+          target_of(plan) == "enemy_outpost_buff");
+  }
 }
 
 void test_dead_respawns() {
@@ -121,6 +156,28 @@ void test_own_risk_overrides_enemy_attack_from_far() {
   }
 }
 
+void test_temp_own_control_counts_as_defense() {
+  const PolicyConfig config = make_aggressive_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方高地
+  world.upstream.our_outpost_hp = 200;
+  world.upstream.our_outpost_control = OutpostControl::kOwnTemporary;
+  world.our_outpost_trend.under_attack = false;  // 只靠临时控制，不依赖 1.5 s 受击窗口
+  world.upstream.enemy_outpost_control = OutpostControl::kOwnTemporary;
+
+  TaskSnapshot active;
+  active.task = "Outpost";
+  active.status = TaskStatus::kRunning;
+  active.call = TaskCall{"Outpost", OutpostParams{Side::kEnemy}, Duration{0}};
+
+  const TaskPlan plan = policy.decide(world, active, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task != "Outpost");
+  if (plan.call->task == "Navigate") {
+    CHECK(target_of(plan).rfind("own_", 0) == 0);
+  }
+}
+
 void test_own_highland_does_not_hop_to_other_highland() {
   const PolicyConfig config = make_config();
   UtilityTaskPolicy policy(config);
@@ -131,6 +188,53 @@ void test_own_highland_does_not_hop_to_other_highland() {
   const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
   CHECK(plan.call.has_value());
   CHECK(!(plan.call->task == "Navigate" && target_of(plan).rfind("own_outpost_", 0) == 0));
+}
+
+void test_engaged_switches_outpost_to_scan() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方 side 打击点
+  world.upstream.game_time_remaining = 420;
+
+  TaskSnapshot active;
+  active.task = "Outpost";
+  active.status = TaskStatus::kRunning;
+  active.call = TaskCall{"Outpost", OutpostParams{Side::kEnemy}, Duration{0}};
+
+  TaskPlan plan = policy.decide(world, active, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Outpost");
+
+  // 受攻击后应立刻从拆前哨切到 Scan。
+  world.engagement.engaged = true;
+  plan = policy.decide(world, active, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Scan");
+}
+
+void test_low_ammo_retreat_survives_damage() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方 side，正在低弹回撤
+  world.upstream.game_time_remaining = 420;
+  world.upstream.self_ammo = 48;  // < nav.low_ammo
+  world.upstream.self_hp = 230;   // < 60%，但还没到 Heal 的 100
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Navigate");
+  CHECK(target_of(plan) == "own_base_supply");
+}
+
+void test_targetable_outpost_beats_idle_scan() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方 side，没交战
+  world.upstream.game_time_remaining = 420;
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Outpost");
 }
 
 void test_invalid_own_buff_moves_to_highland() {
@@ -355,7 +459,7 @@ void test_front_prefers_highland_when_capture_needed() {
   CHECK(plan.call.has_value());
   CHECK(plan.call->task == "Navigate");
   const std::string target = target_of(plan);
-  CHECK(target == "enemy_outpost_side" || target == "enemy_outpost_opposite");
+  CHECK(target == "enemy_outpost_side");
 }
 
 void test_front_finishes_low_hp_outpost() {
@@ -382,7 +486,7 @@ void test_destroyed_enemy_outpost_is_contested() {
   CHECK(plan.call.has_value());
   CHECK(plan.call->task == "Navigate");
   const std::string target = target_of(plan);
-  CHECK(target == "enemy_outpost_side" || target == "enemy_outpost_opposite");
+  CHECK(target == "enemy_outpost_side");
 }
 
 void test_low_ammo_overrides_enemy_outpost_attack() {
@@ -479,12 +583,46 @@ void test_owned_outpost_is_not_attacked() {
   CHECK(plan.call->task != "Outpost");
 }
 
+void test_enemy_outpost_early_penalty_suppresses_outpost() {
+  PolicyConfig config = make_config();
+  config.numbers["utility.outpost_attack_after_s"] = 180.0;
+  config.numbers["utility.outpost_early_penalty"] = 4.0;
+  config.numbers["utility.outpost_calm_bonus"] = 1.0;
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方 side 高地上
+  world.upstream.game_time_remaining = 300;  // elapsed 120 s
+
+  TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task != "Outpost");
+
+  world.upstream.game_time_remaining = 200;  // elapsed 220 s
+  plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Outpost");
+}
+
+void test_advantage_bias_prefers_enemy_side() {
+  PolicyConfig config = make_config();
+  config.numbers["utility.advantage_prior"] = 0.5;
+  config.numbers["utility.point_weight.enemy_outpost_side"] = 1.2;
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(0.0, 0.0);
+  world.upstream.game_time_remaining = 420;  // 避免免费补给批次干扰
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Navigate");
+  CHECK(target_of(plan) == "enemy_outpost_side");
+}
+
 }  // namespace
 
 int main() {
   test_dead_respawns();
   test_own_risk_does_not_overextend();
   test_own_risk_overrides_enemy_attack_from_far();
+  test_temp_own_control_counts_as_defense();
   test_own_highland_does_not_hop_to_other_highland();
   test_invalid_own_buff_moves_to_highland();
   test_active_heal_is_not_preempted_before_full();
@@ -504,6 +642,9 @@ int main() {
   test_enemy_outpost_attack_from_highland();
   test_front_prefers_highland_when_capture_needed();
   test_front_finishes_low_hp_outpost();
+  test_engaged_switches_outpost_to_scan();
+  test_low_ammo_retreat_survives_damage();
+  test_targetable_outpost_beats_idle_scan();
   test_destroyed_enemy_outpost_is_contested();
   test_damaged_at_base_heals_after_ammo();
   test_low_ammo_at_base_stays_for_local_exchange();
@@ -511,6 +652,9 @@ int main() {
   test_full_hp_at_base_without_ammo_need_does_not_select_heal();
   test_no_navigate_churn_at_destination();
   test_owned_outpost_is_not_attacked();
+  test_enemy_outpost_early_penalty_suppresses_outpost();
+  test_advantage_bias_prefers_enemy_side();
+  test_leave_own_highland_for_enemy_outpost();
 
   if (g_failures == 0) {
     std::printf("all utility policy tests passed\n");

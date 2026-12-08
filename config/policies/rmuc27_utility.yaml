@@ -25,6 +25,40 @@ utility:
   switch_penalty: 0.35
   continue_bonus: 0.55
   last_call_bonus: 0.15
+  # 前哨站进攻性：前 180 s 抑制 Outpost 任务；惩罚按到目标前哨的距离衰减。
+  outpost_attack_after_s: 180
+  outpost_early_penalty: 0.5
+  outpost_early_distance_min: 0.5
+  outpost_calm_bonus: 1.0
+  outpost_low_hp_bonus: 2.0
+  outpost_low_hp_ratio: 0.35
+  # 全局优势度：宏观项 + 哨兵微观项 + 时间补偿项，并由 WorldModel 低通。
+  advantage_prior: 0.25
+  advantage_base_weight: 0.35
+  advantage_outpost_weight: 0.35
+  advantage_control_weight: 0.15
+  advantage_micro_recover_per_s: 0.02
+  advantage_micro_damage_scale: 1.0
+  advantage_micro_death_penalty: 0.5
+  advantage_time_bonus_initial: 0.25
+  advantage_time_bonus_decay_s: 300
+  advantage_time_bonus_exponent: 1.0
+  advantage_filter_tau_s: 1.0
+  # 到点后的任务优先级：先打前哨；交战中让位给 Scan；低血不再占射击位。
+  strike_hold_bonus: 1.2
+  gain_hold_bonus: 2.0
+  engaged_scan_bonus: 2.5
+  strike_low_hp_penalty: 1.5
+  # 点位战略权重：own 半场为负，enemy 半场为正，乘以 advantage。
+  point_weight:
+    own_base_supply: -0.1
+    own_outpost_buff: -0.6
+    own_outpost_side: -0.8
+    own_outpost_opposite: -0.6
+    own_outpost_front: -0.4
+    enemy_outpost_buff: 0.7
+    enemy_outpost_side: 1.2
+    enemy_outpost_front: 0.5
 
 resource:
   enabled: true

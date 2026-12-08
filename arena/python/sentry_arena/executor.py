@@ -11,15 +11,19 @@ from .tunnel import TunnelPrelude
 
 class Executor:
     def __init__(self, sdk: Any, speed: float = 1.0, arrive_radius: float = 0.15,
-                 drive_fn: Any = None) -> None:
+                 drive_fn: Any = None, start_delay: float = 0.0) -> None:
         self.sdk = sdk
         self.speed = speed
+        self.start_delay = max(0.0, float(start_delay))
         self.arrive_radius = arrive_radius
         self.drive_fn = drive_fn
         self.stuck_memory: dict[str, Any] = {}
         self.last_goal: tuple[float, float] | None = None
         self.last_posture = "move"
+        self.last_posture_enhanced = False
         self.last_posture_time = -1e9
+        self.aim_aligned = False
+        self.aim_aligned_at = -1e9
         self.last_local_target = 0
         self.reached_reported = False
         self.zero_until = -1.0
@@ -47,21 +51,6 @@ class Executor:
         if not isinstance(goal, dict):
             return None
         return float(goal["x"]), float(goal["y"])
-
-    def _weak_base_goal(self, sentry: dict[str, Any], obs: dict[str, Any],
-                        goal: tuple[float, float], decision: dict[str, Any]) -> tuple[float, float] | None:
-        # Arena: weak robots do not heal at the supply zone.  After a respawn,
-        # first reach the own base zone to clear weak, then continue to supply.
-        if decision.get("task_state") != 5 or not sentry.get("weak"):
-            return None
-        team = obs["team"]
-        base = obs["bases"][team]
-        if math.hypot(goal[0] - base["x"], goal[1] - base["y"]) > 7.0:
-            return None
-        zone = obs["zones"].get(f"{team}_base", {})
-        if sentry["id"] in zone.get("occupants", []):
-            return None
-        return float(base["x"]), float(base["y"])
 
     def _highland_exit_goal(self, sentry: dict[str, Any], obs: dict[str, Any],
                            goal: tuple[float, float] | None) -> tuple[float, float] | None:
@@ -142,8 +131,7 @@ class Executor:
             self.reached_reported = False
             return {}, False, False
 
-        weak_goal = self._weak_base_goal(sentry, obs, goal, decision)
-        moving_goal = self._highland_exit_goal(sentry, obs, weak_goal or goal)
+        moving_goal = self._highland_exit_goal(sentry, obs, goal)
         if self.last_goal != moving_goal:
             self.last_goal = moving_goal
             self.reached_reported = False
@@ -157,6 +145,20 @@ class Executor:
             gap = math.hypot(dx, dy)
             if gap <= max(0.20, self.arrive_radius):
                 return {"move": [0.0, 0.0], "brake": True}, False, False
+            # The direct line from the central deck to the staging point can
+            # cross the rune/wall.  Use the arena waypoint graph when it is
+            # available instead of pressing straight into the obstacle.
+            arena = obs.get("arena")
+            # 已经在 rune 北侧时，到 staging 的直线是空的；再走 arena 路径图
+            # 会先绕到 (10.1, 13.5) 再折回来，形成一次明显回摆。
+            if arena and float(sentry["y"]) <= 10.5:
+                move = self.sdk.navigate(sentry, moving_goal, arena)
+                action: dict[str, Any] = {"move": [move[0] * self.speed,
+                                                   move[1] * self.speed]}
+                heading = getattr(move, "heading", None)
+                if heading is not None:
+                    action["heading"] = heading
+                return action, False, False
             return ({"move": [dx / gap, dy / gap], "brake": True}, False, False)
 
         tunnel_action = self.tunnel.step(
@@ -184,13 +186,14 @@ class Executor:
             return tunnel_action, False, False
 
         distance = math.hypot(moving_goal[0] - sentry["x"], moving_goal[1] - sentry["y"])
-        if weak_goal is None and distance <= self.arrive_radius:
+        if distance <= self.arrive_radius:
             if not self.reached_reported:
                 self.reached_reported = True
                 return {}, True, False
             return {}, False, False
 
-        if self.drive_fn is not None:
+        use_arena_router = int(decision.get("task_state", 0)) == 5 and obs.get("arena")
+        if self.drive_fn is not None and not use_arena_router:
             fields = self.drive_fn(sentry, moving_goal, obs, self.stuck_memory,
                                    tolerance=self.arrive_radius)
             move = fields.get("move", (0.0, 0.0))
@@ -200,6 +203,12 @@ class Executor:
                     action[key] = fields[key]
             if "power" in action:
                 action["power"] = min(float(action["power"]), float(sentry.get("power_limit", 45)))
+        elif use_arena_router:
+            move = self.sdk.navigate(sentry, moving_goal, obs["arena"])
+            action = {"move": [move[0] * self.speed, move[1] * self.speed]}
+            heading = getattr(move, "heading", None)
+            if heading is not None:
+                action["heading"] = heading
             memory = self.stuck_memory.get(str(sentry["slot"]), {})
             if math.hypot(move[0], move[1]) < 0.01 and distance > self.arrive_radius:
                 if now < self.zero_until:
@@ -207,9 +216,12 @@ class Executor:
                                        self.zero_escape[1] * self.speed],
                              "heading": self.zero_heading, "power": min(200.0, float(sentry.get("power_limit", 45)))}, False, True)
                 # A robot pinned against a wall often gets no route at all.
-                # Drive toward the field centre for a moment instead of backing
-                # further into the wall.
-                angle = math.atan2(7.5 - sentry["y"], 14.0 - sentry["x"]) + self.zero_sign * 0.4
+                # Escape toward the current goal, with a small alternating
+                # offset to slide along the obstacle.  The old field-centre
+                # target drove a resurrected sentry east, away from the red
+                # base, and it never reached the heal zone.
+                angle = math.atan2(moving_goal[1] - sentry["y"],
+                                   moving_goal[0] - sentry["x"]) + self.zero_sign * 0.5
                 self.zero_sign *= -1.0
                 self.zero_escape = (math.cos(angle), math.sin(angle))
                 self.zero_heading = angle
@@ -224,8 +236,8 @@ class Executor:
             # aborted by this transient flag, otherwise it can oscillate
             # Heal/None at low HP instead of driving home.
             recovery = int(decision.get("task_state", 0)) == 5
-            failed = (weak_goal is None and not recovery
-                      and now < memory.get("until", -1) and distance > 1.5)
+            failed = (not recovery and now < memory.get("until", -1)
+                      and distance > 1.5)
             return action, False, failed
 
         # Fallback for runs without a baseline teammate module.
@@ -288,6 +300,7 @@ class Executor:
 
     def _aim_and_fire(self, sentry: dict[str, Any], obs: dict[str, Any],
                       decision: dict[str, Any]) -> dict[str, Any]:
+        self.aim_aligned = False
         if not sentry.get("alive"):
             return {}
         target = self._target(sentry, obs, decision)
@@ -315,6 +328,9 @@ class Executor:
         actual_pitch = float(sentry.get("pitch", 0.0) or 0.0)
         aim_error = abs((aim - actual_aim + math.pi) % (2.0 * math.pi) - math.pi)
         aligned = aim_error < cone and abs(pitch - actual_pitch) < cone
+        self.aim_aligned = aligned
+        if aligned:
+            self.aim_aligned_at = float(obs.get("time", 0.0))
         action: dict[str, Any] = {"aim": aim, "pitch": pitch, "fire": False}
         if reachable and aligned and self.sdk.can_fire(sentry) and heat + 20.0 <= max_heat:
             action["fire"] = True
@@ -326,13 +342,25 @@ class Executor:
         wanted = decision.get("posture")
         if wanted not in ("attack", "defense", "move"):
             return {}
-        if wanted == self.last_posture:
+        enhanced = bool(decision.get("posture_enhanced"))
+        task = (decision.get("task") or {}).get("id")
+        # 强化进攻只在枪口已经对准时开；Scan 未瞄准时回退默认防御。
+        # 最近 3 s 内对准过就保持进攻，避免换目标时 5 s 方波。
+        aligned_recent = self.aim_aligned or (now - self.aim_aligned_at < 3.0)
+        if wanted == "attack" and not aligned_recent:
+            enhanced = False
+            if task == "Scan":
+                wanted = "defense"
+        actual = sentry.get("posture")
+        actual_enhanced = bool(sentry.get("posture_enhanced"))
+        if wanted == actual and enhanced == actual_enhanced:
             return {}
         if now - self.last_posture_time < 5.0:
             return {}
         self.last_posture = wanted
+        self.last_posture_enhanced = enhanced
         self.last_posture_time = now
-        return {"posture": wanted}
+        return {"posture": wanted, "posture_enhanced": enhanced}
 
     def _actions(self, decision: dict[str, Any]) -> dict[str, Any]:
         merged: dict[str, Any] = {}
@@ -372,18 +400,15 @@ class Executor:
         return int(decision.get("task_state", -1)) in (2, 3)
 
     def _spin(self, sentry: dict[str, Any], action: dict[str, Any]) -> None:
-        """Spin the hull whenever the sentry is standing still.
+        """Spin the hull while moving or holding, except on tunnel legs.
 
-        Navigation and tunnel legs keep their normal move vector.  At a hold
-        point, Outpost anchor or supply wait, the chassis has no translation;
-        rotating the armour there costs no route progress and makes repeated
-        hits land on different plates.  ``yaw_rate`` takes priority over
-        ``heading`` in the engine, and the world-space gimbal aim is preserved.
+        The engine drives a mecanum chassis from the world-space ``move``
+        vector, so a hull yaw does not change the travel direction.  Tunnel
+        legs keep their normal heading because the folded chassis must stay
+        aligned with the passage.  ``yaw_rate`` takes priority over ``heading``
+        in the engine, and the world-space gimbal aim is preserved.
         """
         if not sentry.get("alive") or action.get("transform") is True:
-            return
-        move = action.get("move") or [0.0, 0.0]
-        if math.hypot(float(move[0]), float(move[1])) > 0.05:
             return
         action.pop("heading", None)
         action["yaw_rate"] = self.spin_yaw_rate
@@ -392,7 +417,12 @@ class Executor:
             baseline_action: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, bool]]:
         sentry = next(robot for robot in obs["robots"] if robot["slot"] == 7)
         now = float(obs["time"])
-        nav_action, reached, failed = self._navigation(sentry, obs, decision, now)
+        if sentry.get("alive") and now < self.start_delay:
+            # The 2027 red spawn packs slots 3/4/7 together.  Hold the sentry
+            # briefly so the baseline infantry clears the lane first.
+            nav_action, reached, failed = {"move": [0.0, 0.0], "brake": True}, False, False
+        else:
+            nav_action, reached, failed = self._navigation(sentry, obs, decision, now)
 
         if baseline_action is not None:
             # The baseline is only a combat provider for the Arena sentry.
@@ -430,6 +460,20 @@ class Executor:
             # never shoots it.
             if decision.get("task_state") == 3:
                 action.update(self._aim_and_fire(sentry, obs, decision))
+            else:
+                # Scan/Navigate 的瞄准由 baseline 提供；用它给出的 aim/pitch 判断
+                # 枪口是否已经跟上，供 Scan -> attack 的姿态门控使用。
+                aim = action.get("aim")
+                pitch = action.get("pitch")
+                if aim is not None and pitch is not None:
+                    aim_error = abs((float(aim) - float(sentry.get("aim", 0.0)) + math.pi)
+                                    % (2.0 * math.pi) - math.pi)
+                    pitch_error = abs(float(pitch) - float(sentry.get("pitch", 0.0)))
+                    self.aim_aligned = aim_error < 0.02 and pitch_error < 0.02
+                    if self.aim_aligned:
+                        self.aim_aligned_at = now
+                else:
+                    self.aim_aligned = False
             # Posture is a strategy decision too.  Do not let the baseline's
             # own stance override decision.posture.
             action.update(self._posture(sentry, decision, now))

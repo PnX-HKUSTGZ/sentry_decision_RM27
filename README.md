@@ -8,13 +8,6 @@
 
 本项目是旧仓库 `sentry_DecisionMaking` 的重构版本，参考 `navi_minco_bit/src/decision` 的分层设计，在 ROS 2 Jazzy + BehaviorTree.CPP v4 上重新组织代码。详细技术设计见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
-## 项目状态
-
-> :white_check_mark: **2027 Task 层**：`TaskRunner + TaskRuntime` 已接入 `task_node`；2027 事件解码、六个原子 Task、TaskState 下行与单次动作发送已落地。旧 Mission / TacticalMode / 行为树已删除。
-> 信念层完成一致性改名（`RefereeState` → `UpstreamState`），并移除未启用的雷达 / 变形字段。
->
-> 下一步（v0.6.0 / P4）：实车与导航仓库联合跑通，MCU 侧实现协议 v1。完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)，当前进度见 [docs/NOTE.md](docs/NOTE.md)。
-
 ## 运行环境
 
 | 项目 | 说明 |
@@ -75,9 +68,7 @@ sentry_decision_RM27/
 
 ## 文档索引
 
-面向不同读者分为三层：
-
-**使用与操作**（面向使用者 / 拉车同学）
+**使用与操作**（面向使用者）
 
 - [docs/USAGE.md](docs/USAGE.md)：命令速查与各入口参数
 - [docs/SIMULATION.md](docs/SIMULATION.md)：仿真、场景脚本、网页面板与场地标定

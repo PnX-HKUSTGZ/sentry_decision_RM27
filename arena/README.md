@@ -41,6 +41,7 @@ rules_hash  d0338c14c310721f7ce1c19864e889a541532f398fabf6975615a1ed7a6c31d6
 策略库（远程目录，169 个策略，其中 2027 team 模式 22 个）在
 `arena/runtime/arena-strategies/strategies/`。当前已验证的 bundled 对手为
 `gpt61_sol_max_2027`；其他策略可通过 `strategies sync` 或直接传目录使用。
+可作评估 / 调优对手的筛选与分层见 [OPPONENTS.md](OPPONENTS.md)。
 
 ## 地图
 

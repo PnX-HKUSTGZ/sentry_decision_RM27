@@ -8,5 +8,6 @@
     "*.hpp": "cpp",
     "*.h": "cpp"
   },
-  "editor.tabSize": 2
+  "editor.tabSize": 2,
+  "cmake.sourceDirectory": "/home/miniese/github/RM27/sentry_decision_RM27/arena"
 }
