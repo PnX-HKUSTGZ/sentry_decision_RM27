@@ -195,8 +195,8 @@ void test_low_ammo_retreat_survives_damage() {
   UtilityTaskPolicy policy(config);
   WorldState world = make_world(-2.0, 2.0);  // 敌方 side，正在低弹回撤
   world.upstream.game_time_remaining = 420;
-  world.upstream.self_ammo = 48;   // < nav.low_ammo
-  world.upstream.self_hp = 230;    // < 60%，但还没到 Heal 的 100
+  world.upstream.self_ammo = 48;  // < nav.low_ammo
+  world.upstream.self_hp = 230;   // < 60%，但还没到 Heal 的 100
 
   const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
   CHECK(plan.call.has_value());

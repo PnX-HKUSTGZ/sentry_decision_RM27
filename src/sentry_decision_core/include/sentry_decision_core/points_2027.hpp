@@ -24,18 +24,12 @@ inline constexpr std::string_view kHighlandAreaEnemy = "highland_area_enemy";
 inline constexpr std::string_view kHighlandAreaOur = "highland_area_our";
 
 inline constexpr std::array<std::string_view, 13> kAll = {
-    kOwnBaseSupply,
-    kOwnFort,
-    kEnemyFort,
-    kOwnOutpostBuff,
-    kEnemyOutpostBuff,
-    kOwnOutpostFront,
-    kEnemyOutpostFront,
-    kOwnOutpostSide,
-    kEnemyOutpostSide,
-    kOwnOutpostOpposite,
-    kHighlandAreaCenter,
-    kHighlandAreaEnemy,
+    kOwnBaseSupply,      kOwnFort,
+    kEnemyFort,          kOwnOutpostBuff,
+    kEnemyOutpostBuff,   kOwnOutpostFront,
+    kEnemyOutpostFront,  kOwnOutpostSide,
+    kEnemyOutpostSide,   kOwnOutpostOpposite,
+    kHighlandAreaCenter, kHighlandAreaEnemy,
     kHighlandAreaOur,
 };
 

@@ -363,13 +363,11 @@ double UtilityTaskPolicy::score_navigate(const WorldState& world, const Context&
   // 否则它会在到点那一拍压过真正的到点任务（Outpost / Scan），造成 1–2 s 来回换点。
   const bool at_own_highland = at_point(world, point_name(points2027::kOwnOutpostSide), 0.5) ||
                                at_point(world, point_name(points2027::kOwnOutpostOpposite), 0.5);
-  const bool at_enemy_highland =
-      at_point(world, point_name(points2027::kEnemyOutpostSide), 0.5);
+  const bool at_enemy_highland = at_point(world, point_name(points2027::kEnemyOutpostSide), 0.5);
   const bool target_own_highland = point == point_name(points2027::kOwnOutpostSide) ||
                                    point == point_name(points2027::kOwnOutpostOpposite);
   const bool target_enemy_highland = point == point_name(points2027::kEnemyOutpostSide);
-  if ((at_own_highland && target_own_highland) ||
-      (at_enemy_highland && target_enemy_highland)) {
+  if ((at_own_highland && target_own_highland) || (at_enemy_highland && target_enemy_highland)) {
     value *= 0.25;
   }
 
@@ -540,8 +538,7 @@ void UtilityTaskPolicy::add_navigate_candidates(const WorldState& world, const C
     }
     // 到达 Heal 阈值后由 Heal 直接负责导航 + 等待回血；更高的血量不要删掉
     // 回城 Navigate，否则低弹回撤途中掉到 60% 以下会突然折返。
-    if (point == point_name(points2027::kOwnBaseSupply) &&
-        world.upstream.self_hp <= retreat_hp) {
+    if (point == point_name(points2027::kOwnBaseSupply) && world.upstream.self_hp <= retreat_hp) {
       continue;
     }
     // 已在目标点附近时不再生成同点 Navigate，避免到达后反复成功/重启。
