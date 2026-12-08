@@ -45,6 +45,7 @@ struct ArenaObservation {
     int hp = 0;
     int ammo = 0;
     bool alive = false;
+    bool invulnerable = false;
     double heat = 0.0;
     double max_heat = 0.0;
     double respawn_required = 0.0;

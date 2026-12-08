@@ -87,6 +87,7 @@ def extract(obs: dict[str, Any], team: str = "red") -> dict[str, Any]:
             "hp": int(round(float(sentry.get("hp", 0.0)))),
             "ammo": int(sentry.get("ammo", 0) or 0),
             "alive": bool(sentry.get("alive", False)),
+            "invulnerable": bool(sentry.get("invulnerable", False)),
             "heat": float(sentry.get("heat", 0.0)),
             "max_heat": float(sentry.get("max_heat", 0.0)),
             "respawn_required": float(sentry.get("respawn_required", 0.0) or 0.0),

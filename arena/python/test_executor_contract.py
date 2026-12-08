@@ -95,6 +95,16 @@ class ExecutorContractTest(unittest.TestCase):
         self.assertGreater(action["move"][0], 0.2)
         self.assertLess(action["move"][1], -0.5)
 
+    def test_invulnerable_respawn_never_defends(self) -> None:
+        obs = _obs()
+        obs["robots"] = [{"slot": 7, "x": 5.0, "y": 5.0, "alive": True, "invulnerable": True,
+                          "hp": 40, "aim": 0.0, "pitch": 0.0}]
+        for task, state, expected in (("Navigate", 1, "move"), ("Scan", 2, "attack")):
+            decision = {"task": {"id": task}, "task_state": state, "nav_goal": None,
+                        "nav_action": "cancel", "posture": "defense", "actions": []}
+            action, _ = Executor(_SDK()).act(obs, decision)
+            self.assertEqual(action["posture"], expected, task)
+
     def test_pinned_drive_escapes_perpendicular(self) -> None:
         def drive(_sentry, _goal, _obs, _memory, tolerance=0.15):  # noqa: ANN001
             return {"move": (0.0, 0.35)}  # 速度非零、位移为零的墙角抖动

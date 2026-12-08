@@ -435,10 +435,15 @@ class Executor:
             return {}
         enhanced = bool(decision.get("posture_enhanced"))
         task = (decision.get("task") or {}).get("id")
+        # 复活保护期受伤为 0：防御只会白扣功率与冷却，直接按进攻/移动处理。
+        invulnerable = bool(sentry.get("invulnerable"))
+        if invulnerable:
+            wanted = "attack" if task in ("Outpost", "Scan") else "move"
+            enhanced = False
         # 强化进攻只在枪口已经对准时开；Scan 未瞄准时回退默认防御。
         # 最近 3 s 内对准过就保持进攻，避免换目标时 5 s 方波。
         aligned_recent = self.aim_aligned or (now - self.aim_aligned_at < 3.0)
-        if wanted == "attack" and not aligned_recent:
+        if not invulnerable and wanted == "attack" and not aligned_recent:
             enhanced = False
             if task == "Scan":
                 wanted = "defense"
