@@ -9,7 +9,63 @@
 
 ## [Unreleased]
 
-> 2027 Task 层：原子 Task + TaskRuntime，逐步替代 TacticalMode / Mission 树。
+> 评估驱动的策略收尾：哨兵姿态、交战态与点位 / 导航修复。
+
+### Added
+
+- 运行时交战态（5 s）与优势度：由基地 / 前哨 / 控制度差计算；`Navigate` 按点位战略权重打分，同一阵地重定位改为软惩罚。
+- 敌方前哨的 180 s 前距离型惩罚、非交战加成与残血加成；桥传入 `firing_is_engagement`，拆前哨开火不再计为交战。
+- `tools/tune_utility.py` / `tools/validate_utility.py`：CMA-ES / 随机搜索加 pilot 校验的 utility 调参工具。
+
+### Changed
+
+- 哨兵姿态粗糙版：低血（≤35%）防御优先，极低血（≤15%）强化防御；`Navigate` 移动；`Outpost` / `Scan` 进攻，`Scan` 未瞄准时回退防御；血量和弹药充足且已瞄准时开启强化进攻。强化姿态共用引擎的 15 s/姿态预算。
+- `Outpost` / `Scan` 增加到点优先级：站在打击点时 `Outpost` 加固定“射击位”分；交战中 `Outpost` 降分、`Scan` 加分，下一拍从拆前哨切回交战；低血时不再占射击位。
+- 删除 `enemy_outpost_opposite` 点位（原 (15.737, 11.572)，蓝半场北侧）：地图、仿真增益区、策略候选和点位权重一并移除，命名点由 14 个减为 13 个。
+- 重命名两个高地“对面”打击点：原 `own_outpost_opposite`（实际在敌方半场）改为 `enemy_outpost_opposite`，原 `enemy_outpost_opposite`（实际在己方半场）改为 `own_outpost_opposite`。现在 `own_` / `enemy_` 前缀统一表示点所在半场，按名字前缀判断半场的打分和重定位惩罚不再错位。
+- 评估散布改为 17 mm / 42 mm 半角 1.2° / 0.9°，新增 3 s 起步延迟（等步兵让出出生通道），前哨进攻门限由 180 s 提前到 150 s。
+
+### Fixed
+
+- 回城 staging 段在 rune 北侧改走直线，避免 arena 路径图先绕到 (10.1, 13.5) 再折回；回程入洞从 staging 出发时只选折叠段之前的西侧航点，避免选中洞另一侧的 (9.32, 11.70) 顶墙不动。
+- 高地驻留加成改为 `Outpost` / `Scan` 共用；己方前哨完全控制时 `Outpost` 也拿这份加成，避免同位置 `Scan` 压过 `Outpost` 而空站不打前哨。
+- 无头评估把 `--duration` 通过 `--match-duration` 传给 bridge，覆盖策略配置里的 `match.duration_s`。此前 180 s 测试仍按 420 s 计算免费补给批次，导致半血、弹药充足时误判有免费弹并提前回城。
+- 低弹回撤途中掉血不再折返：此前 `hp < 60%` 会直接删掉回城 `Navigate`，但 `Heal` 要到 `hp <= 100` 才触发，230 血、48 弹时回城分消失并被敌方反超。
+- 低血回城不再误入隧道，中央高台不再卡死；移除会撞基地中心的 weak 回城目标。
+- 抑制跨半场摆动，并让未折叠的哨兵移动时保持小陀螺（`yaw_rate = 10`）。
+
+### Removed
+
+- `reposition_penalty`（同点重定位惩罚）：改为按到点任务加成。
+
+## [v0.6.1] - 2026-12-07
+
+> 评估层：接入 Arena-1 内部评估，只让红方 7 号哨兵走 C++ 决策栈，
+> 低层改用队友 baseline，补齐隧道导航与基地补给恢复，并用 20-seed A/B 回归。
+> 两轮 A/B 中 utility 死亡 1.40/局低于 rule 1.60，但伤害 562 低于 759，仍有 50.5% 时间在 Navigate。
+
+### Added
+
+- `arena/` 内部评估适配层：无 ROS 的 C++ 决策桥（JSONL stdin/stdout）、观测提取、桥客户端、执行器、队友 baseline 封装、批量 A/B 与地图标定脚本。红方 1/3/4/6 保持 baseline / idle，只覆盖 7 号。
+- `config/profiles_arena_rule.yaml` / `config/profiles_arena_utility.yaml` 与 `config/maps/RMUC27_arena.yaml`：Arena 坐标系由 `calibrate_map.py` 生成，6 个参考点残差 ≤0.64 m。
+- 隧道导航 `sentry_arena/tunnel.py`：双向隧道 prelude、高地回撤 staging、基地补给区出口与死亡重置。
+- Arena 适配契约测试 `test_executor_contract.py` / `test_tunnel_contract.py`。
+- `arena/AB_RESULTS.md`：rule / utility 两轮各 20 seed 的 A/B 结果与诊断。
+
+### Changed
+
+- 评估低层改用队友 baseline 的 `drive` / `unstick` 与 `aim` / `fire` / `posture`；策略只决定 Task，`Navigate` / `Heal` 覆盖移动，`Scan` / `Outpost` 保留 baseline 战斗动作，两臂使用同一低层控制器。
+- 低弹回基地从软加分改为硬优先级；已在基地补给区且低弹、有待领免费批次或带伤时，`Heal` 驻留完成兑换与回血。
+
+### Fixed
+
+- 基地补给区 `Heal` 在脱困中被瞬时 `nav.failed` 打断，40 血时会退化成 Heal / None 往复；现在基地补给区不再因导航失败中止，其他区域也容忍 1 m 的入区失败。
+- 低弹回城分被“继续打敌方前哨”的 sticky 分压住，导致一直在前线而不补弹；现在回基地 `Navigate` 额外 +20，基地驻留 `Heal` +10。
+
+## [v0.6.0] - 2026-11-26
+
+> 2027 赛季 Task 层：原子 Task + TaskRuntime，替代 TacticalMode / Mission 树；
+> 同步切换到 RMUC27 地图、标定底图与 2027 仿真口径。
 
 ### Added
 
@@ -20,7 +76,7 @@
 - 仿真控制新增「己方前哨 / 对方前哨」快捷行：切换完全 / 临时 / 未控制，以及敌方占点 / 离开。
 - 仿真裁判 2027 前哨控制：增益点 5 s 占点、击毁后的完全 / 临时控制转换、前哨站 500 血重建，以及前哨站增益点按补给区 50% 速率回血（不领免费发弹量）。
 - 仿真前哨站归属：`OutpostControlState.owner_is_us`；只有完全控制换到另一方时才重建 500 血，同方恢复不重建。
-- 仿真中央高地增益点：`own_outpost_side` + `own_outpost_opposite` 并入己方前哨占点，`enemy_outpost_side` 并入敌方前哨占点，半径 0.5 m。
+- 仿真中央高地增益点：`own_outpost_side` + `enemy_outpost_opposite` 并入己方前哨占点，`enemy_outpost_side` + `own_outpost_opposite` 并入敌方前哨占点，半径 0.5 m。
 - 决策层前哨站归属 belief：`OutpostOwner`、`WorldState.upstream.our_outpost_owner/enemy_outpost_owner`；HP 上升视为重建并反转归属，1 s 后用 full 控制方校正。
 - 独立 `ResourceController` 辅助栏：自己的状态机 / 配置 / 快照，不占主任务栏、不产生 `DecisionEpoch`，主栏有 action 时让位。
 - 面板增加 Resource 辅助栏显示；Resource 配置新增低弹阈值、批量、保留金币、驻留与重试冷却。
