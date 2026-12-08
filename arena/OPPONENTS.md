@@ -52,14 +52,7 @@ Arena-1 的在线策略库（`https://github.com/RM-Arena/Arena-Strategies`）�
 
 ## 建议的调优对手集
 
-单对手调参容易过拟合，建议固定 3 档、每档至少 2 个 seed：
-
-| 档位 | 对手 | 目的 |
-| --- | --- | --- |
-| 常规 | `step5_2027_echo`、`gemini38_2027_tech_overload` | 代表比赛平均强度，避免策略退化成只针对 Sol-Max |
-| 中等 | `dsv41_1017_pair`、`gemini38_2027_blitz` | 检验对锁点 / 双锚的适应 |
-| 高压 | `gpt61_sol_max_2027`、`gpt61_2027_trident` | 上限与稳定性，防止参数过拟合常规对手 |
-
+实测结论见文末「实测标定」：不要按风格分档猜强度，按 420 s 的控制差与胜负选。
 `gpt61_sol_max_2027` 已在 app 的 `examples/` 里，是 `run.py --opponent` 的默认值；
 其余从策略库目录直接给路径即可。
 
@@ -107,50 +100,62 @@ python3 tools/opponent_variant.py dsv41_1017_pair \
   本地已有整份解包目录，按上面的路径用法即可；如需在 GUI 里选，手工复制到
   `.arena_data/strategy-library/versions/<sha>/strategies/` 并写 `active.json`。
 - 2026 规则的 73 个策略不要用于 2027 评估（`rules_profile` 不同，`load_submission` 会拒绝）。
-- `mode=adaptive` 是单机练习策略（对应某个机器人型号），不是整队对手，只能做单兵 1v1。
-## 实测标定（2026-12-08）
+- `mode=adaptive` 是单机练习策略（对应某个机器人型号），不是整队对手，只能做单兵 1v1。## 实测标定（2026-12-08，修复卡死之后）
 
-用 `tools/rate_opponents.py` 对全部 22 个 2027 team 对手做了两轮：
-22 个 × 3 seed × 180 s（66 场），以及最接近的 6 个 × 3 seed × 420 s（18 场）。
-原生阵容，红方 2773，seed 固定 1/2/3。
+用 `tools/rate_opponents.py` 对全部 22 个 2027 team 对手跑 **420 s × 3 seed**（66 场），
+原生阵容（红 2773、蓝保留 2771/2772），seed 固定 1/2/3。
 
-### 180 s vs 420 s（同 6 个对手、同 seed）
+> 早期 180 s 与第一轮 420 s 数据已作废：哨兵出库会卡在 `red_kerb_2` 拐角，
+> 最长 353 s，测到的是卡死而不是策略（修复提交 `48f2b0c`）。
 
-| 对手 | 180 s | 420 s | 420 s 控制差 | 420 s 前哨差 |
+| 对手 | 蓝 7 | 胜/负 | 控制差 | 前哨差 |
 | --- | ---: | ---: | ---: | ---: |
-| `step5_2027_echo` | 2/1 | **0/3** | −51.7 | −167 |
-| `gpt61_sol_max_2027` | 3/0 | **1/2** | +28.6 | +253 |
-| `dsv41_1017_pair_omni` | 2/1 | **1/2** | −312.2 | −167 |
-| `gemini38_2027_tech_overload` | 2/1 | 2/1 | +450.0 | −7 |
-| `claude_opus55_xhigh_2027_hold` | 3/0 | 2/1 | +22.9 | −87 |
-| `gpt61_2027_lineup_serial` | 3/0 | 3/0 | +165.3 | +160 |
+| `deepseek_flash_2027_anchor` | 2771 | 2/1 | +49.4 | +133 |
+| `dsv41_1017_pair_omni` | 2771 | 3/0 | +121.7 | +393 |
+| `gpt61_sol_max_2027` | 2772 | 2/1 | +180.1 | +500 |
+| `gpt61_2027_lineup_dual_arm` | 2772 | 2/1 | +204.9 | -60 |
+| `claude_opus55_xhigh_2027_team` | 2771 | 3/0 | +237.0 | -227 |
+| `step5_2027_echo` | 2771 | 1/2 | +275.3 | +103 |
+| `gpt61_2027_lineup_assault` | 2771 | 2/1 | +281.1 | -153 |
+| `gpt61_2027_lineup_serial` | 2772 | 3/0 | +314.5 | +240 |
+| `dsv41_1017_sentry_dual_arm` | 2772 | 3/0 | +328.8 | +293 |
+| `claude_opus55_xhigh_2027_hold` | 2771 | 3/0 | +351.3 | -153 |
+| `gpt61_2027_lineup_omni` | 2771 | 3/0 | +373.3 | -133 |
+| `dsv41_1017_pair_s2772` | 2772 | 3/0 | +375.7 | +307 |
+| `dsv41_1017_sentry` | 2771 | 3/0 | +393.5 | +20 |
+| `gemini38_2027_hunter` | 2771 | 3/0 | +401.9 | -33 |
+| `gpt61_2027_control` | 2771 | 3/0 | +403.0 | +313 |
+| `gemini38_2027_tech_overload` | 2771 | 3/0 | +416.8 | -93 |
+| `dsv41_1017_pair` | 2771 | 3/0 | +526.3 | +40 |
+| `dsv41_1017_heavy` | 2771 | 3/0 | +639.6 | +13 |
+| `dsv41_2027_control` | 2771 | 3/0 | +670.3 | -33 |
+| `gpt61_2027_trident` | 2772 | 3/0 | +778.5 | +193 |
+| `gemini38_2027_blitz` | 2771 | 3/0 | +803.8 | +227 |
+| `gpt61_2027_pressure` | 2771 | 3/0 | +823.1 | +313 |
 
-**结论一：180 s 不能用。** 我们的策略慢启动、后期接管，180 s 截断会系统性高估
-（sol_max 从 3/0 变 1/2，step5 从 2/1 变 0/3）。标定与调参统一用 420 s。
-
-**结论二：当前最大的问题是己方前哨守不住。** step5 与 `dsv41_1017_pair_omni`
-三局里我们的前哨被拆到 0~500，哨兵常以 40 血收场、每局阵亡 1~2.3 次；
-而伤害并不低（2453~3585），说明是站位/撤退问题，不是火力问题。
+总体 66 场 60 胜 6 负。只有 `step5_2027_echo`（1/2）是负战绩，
+其余最接近的是 `deepseek_flash_2027_anchor`（+49）、`gpt61_sol_max_2027`（+180）、
+`gpt61_2027_lineup_dual_arm`（+205）。
 
 ### 建议的调优对手集
 
 | 用途 | 对手 | 理由 |
 | --- | --- | --- |
-| 主力 | `step5_2027_echo` | 0/3，最硬；压测止损与回防 |
-| 主力 | `gpt61_sol_max_2027` | 1/2，最接近的强队，控制差小 |
-| 主力 | `dsv41_1017_pair_omni` | 1/2，高方差（被 995 控一局），检验对抗全向机动 |
-| 验收 | `gemini38_2027_tech_overload` | 2/1，赢的两局控制很高，输的一局崩 |
-| 验收 | `claude_opus55_xhigh_2027_hold` | 2/1，低控制慢局，检验耐心 |
-| 验收 | `gpt61_2027_lineup_serial` | 3/0，舒适区，防止调参把基本盘调坏 |
+| 主力 | `deepseek_flash_2027_anchor` | 控制差 +49，最接近 |
+| 主力 | `gpt61_sol_max_2027` | 2/1，控制差 +180，已知强队 |
+| 主力 | `step5_2027_echo` | 1/2，唯一负战绩，必须保住 |
+| 验收 | `dsv41_1017_pair_omni` | 3/0 但只 +122，靠边线取胜 |
+| 验收 | `gpt61_2027_lineup_dual_arm` | 2/1，+205 |
+| 验收 | `gpt61_2027_lineup_assault` | 2/1，+281，前哨差 -153 |
 
 主力集同代必须固定（所有候选面对同一组），验收集只在收尾时用。
 
 ```bash
 # 重建标定报告（不重跑）
 python3 tools/rate_opponents.py --report-only --duration 420 --seeds 1 2 3 \
-  --out-dir arena/records/rate420
+  --out-dir arena/records/rate420-all
 
-# 对新对手补一场标定
+# 只补某几个对手
 python3 tools/rate_opponents.py --duration 420 --seeds 1 2 3 \
   --opponents step5_2027_echo,gpt61_sol_max_2027 --workers 6
 ```
