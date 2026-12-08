@@ -33,6 +33,17 @@ def find_arena_app() -> Path:
     return matches[-1]
 
 
+def opponent_deployments(path: Path) -> list[dict]:
+    # Free-battle lineups: keep the opponent's own chassis choices so its
+    # strategy sees the model it was written for.  Rewriting 2772/2771 to
+    # 2773 silently disables their leg / gimbal branches.
+    manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("mode") != "team":
+        raise SystemExit(f"Opponent must be team mode, got {manifest.get('mode')!r}")
+    return [{"slot": int(slot), "model": int(model)}
+            for slot, model in manifest["team_lineup"].items()]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--duration", type=int, default=30)
@@ -61,13 +72,26 @@ def main() -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
 
     opponent = None
+    blue_lineup = None
     if args.opponent:
         from rmuc_arena.catalog import resolve_strategy  # noqa: E402
-        opponent = str(resolve_strategy(args.opponent))
+        opponent_path = Path(resolve_strategy(args.opponent))
+        opponent = str(opponent_path)
+        blue_lineup = opponent_deployments(opponent_path)
 
-    env = ArenaEnv(season="2027", duration=args.duration, team_lineup=DEFAULT_LINEUP, compact=True,
-                   record=bool(args.replay), battle_settings=DEFAULT_BATTLE_SETTINGS,
-                   opponent=opponent, sandbox="trusted-local")
+    if blue_lineup is not None:
+        env = ArenaEnv(season="2027", duration=args.duration,
+                       lineups={"red": [{"slot": slot, "model": model}
+                                        for slot, model in DEFAULT_LINEUP.items()],
+                                "blue": blue_lineup},
+                       compact=True, record=bool(args.replay),
+                       battle_settings=DEFAULT_BATTLE_SETTINGS,
+                       opponent=opponent, sandbox="trusted-local")
+    else:
+        env = ArenaEnv(season="2027", duration=args.duration, team_lineup=DEFAULT_LINEUP,
+                       compact=True, record=bool(args.replay),
+                       battle_settings=DEFAULT_BATTLE_SETTINGS,
+                       opponent=None, sandbox="trusted-local")
     executor = Executor(sdk, speed=args.speed, start_delay=args.start_delay)
     teammates = None
     if args.teammates == "baseline":
@@ -148,6 +172,7 @@ def main() -> int:
         "rules_hash": metadata.get("rules_hash"),
         "engine_hash": metadata.get("engine_hash"),
         "lineup": metadata.get("team_lineup"),
+        "lineups": metadata.get("lineups"),
         "sentry_deaths": sentry_deaths,
         "tasks": dict(tasks),
         "final": None if last_obs is None else {

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # Copy a saved Arena strategy and override its team lineup, recomputing the
-# manifest version.  Used to field the same 2773 folding sentry on both sides
-# when tuning against library opponents.
+# manifest version.  Only for controlled comparisons that need both sides on
+# the same chassis: changing an opponent's sentry model disables the branches
+# its strategy takes for 2771 / 2772, so evaluation must keep native lineups
+# (run.py runs free-battle lineups by default).
 from __future__ import annotations
 
 import argparse

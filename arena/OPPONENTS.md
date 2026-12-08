@@ -74,19 +74,32 @@ python3 arena/python/sentry_arena/run.py --duration 180 --seed 1 \
 
 # 调参时传对手目录
 python3 tools/tune_utility.py --mode pilot --duration 180 --seeds 1 2 3 \
-  --opponent arena/records/opponents/dsv41_1017_pair_l2773
+  --opponent arena/runtime/arena-strategies/strategies/dsv41_1017_pair
 ```
 
-现有 `_l2773` 变体的口径是双方哨兵同为 2773；从策略库取用的 team 策略要按同一口径先做一份阵容变体：
+### 阵容：保留对手原生底盘
+
+Arena 有两种阵容模式：共享 `team_lineup`（双方必须完全一致）和 free battle
+`lineups={"red": [...], "blue": [...]}`。`run.py` 现在用后者：红方是本地
+2773，蓝方直接取对手 `manifest.json` 的 `team_lineup`。
+
+**不要**把对手的 2771 / 2772 改成 2773。对手策略按型号分支，改写会直接关掉它们的
+串联腿 / 全向能力。同一 seed、同一对手策略，只换蓝 7 底盘（90 s）：
+
+| 蓝 7 | 结果 | 控制 | 伤害 | 击杀 | 我方阵亡 |
+| --- | --- | --- | --- | --- | ---: |
+| 2771 原生 | blue 胜 | 0 : 0 | 460 | 0 | 1 |
+| 2773 改型 | red 胜 | 126.9 : 0 | 2415 | 7 | 0 |
+
+因此 `arena/records/opponents/*_l2773` 只用于「双方同底盘」的受控对照，
+不能当调优主口径；早期 `_l2773` 的评估结果都偏乐观。
+
+受控对照需要变体时再用：
 
 ```bash
 python3 tools/opponent_variant.py dsv41_1017_pair \
   arena/records/opponents/dsv41_1017_pair_l2773 --set 7=2773
 ```
-
-工具会复制策略、改写 `team_lineup`、按 `sha256(manifest - version)[:16]` 重算版本号，
-并用 Arena 的 `load_submission` 校验；已有 `step5_2027_echo_l2773`、`gpt61_sol_max_2027_l2773`
-两个变体可用。
 
 ## 注意
 
