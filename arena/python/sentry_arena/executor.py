@@ -20,7 +20,10 @@ class Executor:
         self.stuck_memory: dict[str, Any] = {}
         self.last_goal: tuple[float, float] | None = None
         self.last_posture = "move"
+        self.last_posture_enhanced = False
         self.last_posture_time = -1e9
+        self.aim_aligned = False
+        self.aim_aligned_at = -1e9
         self.last_local_target = 0
         self.reached_reported = False
         self.zero_until = -1.0
@@ -295,6 +298,7 @@ class Executor:
 
     def _aim_and_fire(self, sentry: dict[str, Any], obs: dict[str, Any],
                       decision: dict[str, Any]) -> dict[str, Any]:
+        self.aim_aligned = False
         if not sentry.get("alive"):
             return {}
         target = self._target(sentry, obs, decision)
@@ -322,6 +326,9 @@ class Executor:
         actual_pitch = float(sentry.get("pitch", 0.0) or 0.0)
         aim_error = abs((aim - actual_aim + math.pi) % (2.0 * math.pi) - math.pi)
         aligned = aim_error < cone and abs(pitch - actual_pitch) < cone
+        self.aim_aligned = aligned
+        if aligned:
+            self.aim_aligned_at = float(obs.get("time", 0.0))
         action: dict[str, Any] = {"aim": aim, "pitch": pitch, "fire": False}
         if reachable and aligned and self.sdk.can_fire(sentry) and heat + 20.0 <= max_heat:
             action["fire"] = True
@@ -333,13 +340,25 @@ class Executor:
         wanted = decision.get("posture")
         if wanted not in ("attack", "defense", "move"):
             return {}
-        if wanted == self.last_posture:
+        enhanced = bool(decision.get("posture_enhanced"))
+        task = (decision.get("task") or {}).get("id")
+        # 强化进攻只在枪口已经对准时开；Scan 未瞄准时回退默认防御。
+        # 最近 3 s 内对准过就保持进攻，避免换目标时 5 s 方波。
+        aligned_recent = self.aim_aligned or (now - self.aim_aligned_at < 3.0)
+        if wanted == "attack" and not aligned_recent:
+            enhanced = False
+            if task == "Scan":
+                wanted = "defense"
+        actual = sentry.get("posture")
+        actual_enhanced = bool(sentry.get("posture_enhanced"))
+        if wanted == actual and enhanced == actual_enhanced:
             return {}
         if now - self.last_posture_time < 5.0:
             return {}
         self.last_posture = wanted
+        self.last_posture_enhanced = enhanced
         self.last_posture_time = now
-        return {"posture": wanted}
+        return {"posture": wanted, "posture_enhanced": enhanced}
 
     def _actions(self, decision: dict[str, Any]) -> dict[str, Any]:
         merged: dict[str, Any] = {}
@@ -439,6 +458,20 @@ class Executor:
             # never shoots it.
             if decision.get("task_state") == 3:
                 action.update(self._aim_and_fire(sentry, obs, decision))
+            else:
+                # Scan/Navigate 的瞄准由 baseline 提供；用它给出的 aim/pitch 判断
+                # 枪口是否已经跟上，供 Scan -> attack 的姿态门控使用。
+                aim = action.get("aim")
+                pitch = action.get("pitch")
+                if aim is not None and pitch is not None:
+                    aim_error = abs((float(aim) - float(sentry.get("aim", 0.0)) + math.pi)
+                                    % (2.0 * math.pi) - math.pi)
+                    pitch_error = abs(float(pitch) - float(sentry.get("pitch", 0.0)))
+                    self.aim_aligned = aim_error < 0.02 and pitch_error < 0.02
+                    if self.aim_aligned:
+                        self.aim_aligned_at = now
+                else:
+                    self.aim_aligned = False
             # Posture is a strategy decision too.  Do not let the baseline's
             # own stance override decision.posture.
             action.update(self._posture(sentry, decision, now))

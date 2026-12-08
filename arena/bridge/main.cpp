@@ -33,20 +33,30 @@ class StderrSink : public sentry_decision::LogSink {
   }
 };
 
-std::optional<std::string> posture_for(TaskState state) {
+struct PostureCommand {
+  std::string posture;
+  bool enhanced = false;
+};
+
+// 粗糙版姿态优先级：低血防御 > Navigate 移动 > Outpost/Scan 进攻 > 默认防御。
+// 强化进攻还要求枪口已对准，由 executor 用 aim_aligned 再与一次。
+PostureCommand posture_for(TaskState state, int hp, int ammo, int max_hp) {
+  const double hp_ratio = max_hp > 0 ? static_cast<double>(hp) / max_hp : 1.0;
+  if (hp_ratio <= 0.35) {
+    return {"defense", hp_ratio <= 0.15};
+  }
   switch (state) {
     case TaskState::kOutpost:
-      return std::string("attack");
+    case TaskState::kScan:
+      return {"attack", hp_ratio > 0.60 && ammo > 100};
+    case TaskState::kNavigate:
+      return {"move", false};
     case TaskState::kHeal:
     case TaskState::kRespawn:
-      return std::string("defense");
-    case TaskState::kNavigate:
-    case TaskState::kScan:
-      return std::string("move");
     case TaskState::kIdle:
     case TaskState::kResource:
     default:
-      return std::nullopt;
+      return {"defense", false};
   }
 }
 
@@ -156,7 +166,11 @@ class Bridge {
           {"request_id", action.request_id},
       });
     }
-    response["posture"] = posture_for(safe.output.task_state);
+    const PostureCommand posture =
+        posture_for(safe.output.task_state, world.upstream.self_hp,
+                    world.upstream.self_ammo, max_hp_);
+    response["posture"] = posture.posture;
+    response["posture_enhanced"] = posture.enhanced;
     response["emergency"] = safe.emergency;
     response["reasons"] = safe.reasons;
     response["rationale"] = runner_->last_rationale();

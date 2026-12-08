@@ -45,6 +45,7 @@
 
 ### Changed
 
+- 哨兵姿态粗糙版：低血（≤35%）防御优先，极低血（≤15%）强化防御；`Navigate` 移动；`Outpost`/`Scan` 进攻，`Scan` 未瞄准时回退防御；血量和弹药充足且已瞄准时开启强化进攻。强化姿态共用引擎的 15 s/姿态预算。
 - `Outpost` / `Scan` 增加到点优先级：站在打击点时 `Outpost` 加固定“射击位”分；交战中 `Outpost` 降分、`Scan` 加分，下一拍从拆前哨切回交战；低血时不再占射击位。
 - 删除 `enemy_outpost_opposite` 点位（原 (15.737, 11.572)，蓝半场北侧）：地图、仿真增益区、策略候选和点位权重一并移除。
 - 重命名两个高地“对面”打击点：原 `own_outpost_opposite`（实际在敌方半场）改为 `enemy_outpost_opposite`，原 `enemy_outpost_opposite`（实际在己方半场）改为 `own_outpost_opposite`。现在 `own_` / `enemy_` 前缀统一表示点所在半场，按名字前缀判断半场的打分和重定位惩罚不再错位。
