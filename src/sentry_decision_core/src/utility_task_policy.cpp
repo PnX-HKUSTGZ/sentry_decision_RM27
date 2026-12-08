@@ -512,7 +512,15 @@ double UtilityTaskPolicy::score_scan(const WorldState& world, const Context& con
   // 已经站到高地增益区：驻留分数要盖过同区的其它 Navigate；交战时进一步提高，
   // 让 Outpost 立刻让位给 Scan。
   if (at_own_highland || at_enemy_highland) {
-    value += gain_scan_bonus_;
+    // 敌方前哨可打且当前没交战时，把驻留加成去掉，让 Outpost 优先级更高；
+    // 否则会出现站在 side、没被打、也没瞄人，却一直 Scan 不打前哨。
+    const bool enemy_outpost_targetable =
+        at_enemy_highland && !context.engaged &&
+        outpost_owner(world, Side::kEnemy) == OutpostOwner::kEnemy &&
+        outpost_hp(world, Side::kEnemy) > 0;
+    if (!enemy_outpost_targetable) {
+      value += gain_scan_bonus_;
+    }
     if (context.engaged) {
       value += engaged_scan_bonus_;
     }

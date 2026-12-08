@@ -204,6 +204,17 @@ void test_low_ammo_retreat_survives_damage() {
   CHECK(target_of(plan) == "own_base_supply");
 }
 
+void test_targetable_outpost_beats_idle_scan() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方 side，没交战
+  world.upstream.game_time_remaining = 420;
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Outpost");
+}
+
 void test_invalid_own_buff_moves_to_highland() {
   const PolicyConfig config = make_config();
   UtilityTaskPolicy policy(config);
@@ -611,6 +622,7 @@ int main() {
   test_front_finishes_low_hp_outpost();
   test_engaged_switches_outpost_to_scan();
   test_low_ammo_retreat_survives_damage();
+  test_targetable_outpost_beats_idle_scan();
   test_destroyed_enemy_outpost_is_contested();
   test_damaged_at_base_heals_after_ammo();
   test_low_ammo_at_base_stays_for_local_exchange();
