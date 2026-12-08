@@ -252,6 +252,14 @@ def aggregate(candidate: str, rows: list[dict], fitness: str = "margin",
             "score": score_group(metrics, fitness, margin_scale),
         }
     all_metrics = [m for metrics in by_opponent.values() for m in metrics]
+    per_seed = []
+    for row in ok:
+        metrics = game_metrics(row)
+        per_seed.append({
+            "opponent": row.get("opponent_key", "default"),
+            "seed": row.get("seed"),
+            "score": score_group([metrics], fitness, margin_scale),
+        })
     value = mean([item["score"] for item in per_opponent.values()]) if per_opponent else 0.0
     return {
         "candidate": candidate,
@@ -266,6 +274,7 @@ def aggregate(candidate: str, rows: list[dict], fitness: str = "margin",
         "mean_own_outpost_hp": mean([m["own_op"] for m in all_metrics]),
         "fitness": value,
         "per_opponent": per_opponent,
+        "per_seed": per_seed,
         "errors": [row for row in rows if "error" in row],
     }
 
@@ -298,7 +307,8 @@ def evaluate(candidates: list[tuple[str, Path, dict]], seeds: list[int], args) -
 
 
 def summarize(candidates: list[tuple[str, Path, dict]], rows: list[dict], fitness: str,
-              margin_scale: float = 200.0) -> list[dict]:
+              margin_scale: float = 200.0, paired_base: bool = False,
+              base_id: str | None = None) -> list[dict]:
     by_candidate: dict[str, list[dict]] = {cid: [] for cid, _profile, _params in candidates}
     for row in rows:
         by_candidate.setdefault(row["candidate"], []).append(row)
@@ -307,7 +317,18 @@ def summarize(candidates: list[tuple[str, Path, dict]], rows: list[dict], fitnes
         summary = aggregate(cid, by_candidate.get(cid, []), fitness, margin_scale)
         summary["params"] = params
         result.append(summary)
-    result.sort(key=lambda item: item["fitness"], reverse=True)
+    if paired_base and base_id:
+        base = next((item for item in result if item["candidate"] == base_id), None)
+        if base is not None:
+            reference = {(row["opponent"], row["seed"]): row["score"] for row in base["per_seed"]}
+            for item in result:
+                deltas = [
+                    row["score"] - reference.get((row["opponent"], row["seed"]), row["score"])
+                    for row in item["per_seed"]
+                ]
+                item["fitness_delta"] = mean(deltas)
+    key = "fitness_delta" if (paired_base and base_id) else "fitness"
+    result.sort(key=lambda item: item.get(key, item["fitness"]), reverse=True)
     return result
 
 
@@ -323,9 +344,14 @@ def write_report(path: Path, args, summaries: list[dict]) -> None:
         "| rank | candidate | fitness | win | margin | damage | deaths | enemy outpost hp |",
         "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
+    paired = any("fitness_delta" in item for item in summaries)
+    if paired:
+        md[4] = "| rank | candidate | Δfitness | fitness | win | margin | damage | deaths | enemy outpost hp |"
+        md[5] = "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
     for index, item in enumerate(summaries, 1):
+        delta = f" | {item['fitness_delta']:+.3f}" if paired else ""
         md.append(
-            f"| {index} | {item['candidate']} | {item['fitness']:.3f} | {item['win_rate']:.1%} | "
+            f"| {index} | {item['candidate']}{delta} | {item['fitness']:.3f} | {item['win_rate']:.1%} | "
             f"{item['mean_margin']:.0f} | {item['mean_damage']:.0f} | {item['mean_deaths']:.2f} | "
             f"{item['mean_enemy_outpost_hp']:.0f} |"
         )
@@ -359,6 +385,8 @@ def main() -> int:
     parser.add_argument("--opponents", default=None, help="逗号分隔的对手目录/键")
     parser.add_argument("--fitness", choices=("margin", "v1"), default="margin")
     parser.add_argument("--margin-scale", type=float, default=200.0)
+    parser.add_argument("--paired-base", action="store_true",
+                        help="用同一 seed 的 base 结果做配对差评分")
     parser.add_argument("--teammates", choices=("baseline", "idle"), default="baseline")
     parser.add_argument("--out-dir", type=Path, default=REPO / "arena/records/tune")
     parser.add_argument("--timeout", type=int, default=300)
@@ -390,7 +418,8 @@ def main() -> int:
             cid, profile = make_profile(params, args.duration)
             candidates.append((cid, profile, params))
         rows = evaluate(candidates, args.seeds, args)
-        summaries = summarize(candidates, rows, args.fitness, args.margin_scale)
+        summaries = summarize(candidates, rows, args.fitness, args.margin_scale,
+                             args.paired_base, base_id)
         write_report(args.out_dir / "pilot-report.json", args, summaries)
         print(f"report={args.out_dir / 'pilot-report.json'}")
         return 0
@@ -402,7 +431,8 @@ def main() -> int:
             cid, profile = make_profile(params, args.duration)
             candidates.append((cid, profile, params))
         rows = evaluate(candidates, args.seeds, args)
-        summaries = summarize(candidates, rows, args.fitness, args.margin_scale)
+        summaries = summarize(candidates, rows, args.fitness, args.margin_scale,
+                             args.paired_base, base_id)
         write_report(args.out_dir / "random-report.json", args, summaries)
         print(f"report={args.out_dir / 'random-report.json'}")
         return 0
