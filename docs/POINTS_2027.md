@@ -26,17 +26,18 @@
 | `enemy_outpost_front` | strike | 对方前哨站前方打击点：靠近前哨站、朝中央高地一侧、不在增益点内 |
 | `own_outpost_side` | strike_highland | 己方前哨站侧方打击点：同侧高地增益点内，较近但危险；半径 0.5 m |
 | `enemy_outpost_side` | strike_highland | 对方前哨站侧方打击点：同侧高地增益点内，较近但危险；半径 0.5 m |
-| `own_outpost_opposite` | strike_highland | 己方前哨站对面打击点：对侧高地增益点内，较远、较安全；半径 0.5 m |
-| `enemy_outpost_opposite` | strike_highland | 对方前哨站对面打击点：对侧高地增益点内，较远、较安全；半径 0.5 m |
+| `own_outpost_opposite` | strike_highland | 己方半场高地远侧打击点：与 `own_outpost_side` 同属己方高地增益区；半径 0.5 m |
+| `enemy_outpost_opposite` | strike_highland | 敌方半场高地远侧打击点：与 `enemy_outpost_side` 同属敌方高地增益区；半径 0.5 m |
 | `highland_area_center` | highland_area | 中央高地区域；用于判断哨兵是否处于高地回血范围，半径 5 m |
 | `highland_area_enemy` | highland_area | 敌方高地区域；与中央高地一起决定是否去敌方前哨站增益点回血，半径 3 m |
 | `highland_area_our` | highland_area | 己方高地区域；与中央高地一起决定是否去己方前哨站增益点回血，半径 3 m |
 
 > `side` 和 `opposite` 都在高地增益点内，享有 25% 防御增益，并可作为前哨阵地的占点输入；`front` 不在增益点内。
 > 前哨站增益点只在前哨站存活且己方完全控制时有效；被击毁或失去完全控制后，应改用中央高地增益点。
-> 仿真中己方高地为 `own_outpost_side` + `enemy_outpost_opposite`，敌方高地为 `enemy_outpost_side` + `own_outpost_opposite`，半径均 0.5 m。
+> 仿真中己方高地为 `own_outpost_side` + `own_outpost_opposite`，敌方高地为 `enemy_outpost_side` + `enemy_outpost_opposite`，半径均 0.5 m。
 > 四个 `*_outpost_front/side/opposite` 都是打击点，不需要区域半径。
-> “同侧 / 对侧”以中央高地为参照：同侧 = 靠近该前哨站的一侧高地，对侧 = 跨过中央高地的另一侧高地。
+> 名称前缀 `own_` / `enemy_` 表示该点所在的半场：`own_` 在己方半场，`enemy_` 在敌方半场。
+> `*_outpost_side` 靠近该半场前哨站，`*_outpost_opposite` 位于同一半场高地的远端；两者同属该半场高地增益区。
 > `highland_area_*` 只用于 `Heal` 回血点判断：中心区域 + 敌方区域 → 可去敌方前哨增益点；中心区域 + 己方区域 → 可去己方前哨增益点；否则回基地。
 
 ## 3. 标定底图
