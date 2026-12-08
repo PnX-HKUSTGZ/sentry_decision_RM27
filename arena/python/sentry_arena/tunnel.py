@@ -87,6 +87,24 @@ class TunnelPrelude:
     def _nearest_index(route: list[tuple[float, float, bool]], x: float, y: float) -> int:
         return min(range(len(route)), key=lambda i: math.hypot(route[i][0] - x, route[i][1] - y))
 
+    @staticmethod
+    def _back_start_index(route: list[tuple[float, float, bool]], x: float, y: float) -> int:
+        """Return entry index for the homeward crossing.
+
+        From the own-outpost buff staging point the nearest inbound waypoint
+        is (12.65, 12.45), east of the staging point; using it makes the
+        sentry drive east first and only then turn west into the tunnel.
+        On the north deck prefer a waypoint west of the current position.
+        """
+        if y > 10.8 and x > 10.6:
+            # 只看折叠段之前的西侧航点；否则欧氏距离会选中洞另一侧的
+            # (9.32, 11.70)，哨兵会直接顶着洞壁往西南推，永远不折叠。
+            limit = next((i for i, wp in enumerate(route) if wp[2]), len(route))
+            west = [i for i in range(limit) if route[i][0] < x - 0.3]
+            if west:
+                return min(west, key=lambda i: math.hypot(route[i][0] - x, route[i][1] - y))
+        return TunnelPrelude._nearest_index(route, x, y)
+
     def _start_for(self, sentry: dict[str, Any],
                    goal: tuple[float, float]) -> str | None:
         x, y = float(sentry["x"]), float(sentry["y"])
@@ -145,8 +163,8 @@ class TunnelPrelude:
                 # force the first leg (12.65, 12.45); the baseline driver can
                 # loop north and then cross the road bumps.  Start at the
                 # nearest inbound waypoint instead.
-                self.index = self._nearest_index(self._route(), float(sentry["x"]),
-                                                 float(sentry["y"]))
+                self.index = self._back_start_index(self._route(), float(sentry["x"]),
+                                                    float(sentry["y"]))
 
         route = self._route()
         if self.index >= len(route):

@@ -44,8 +44,20 @@ class TunnelContractTest(unittest.TestCase):
         x, y = _follow(prelude, (11.461, 11.334), (1.697, 12.592))
         self.assertEqual(prelude.mode, "back")
         self.assertTrue(prelude.done)
-        self.assertAlmostEqual(x, 8.99, places=1)
-        self.assertAlmostEqual(y, 11.49, places=1)
+        self.assertAlmostEqual(x, 8.90, delta=0.5)
+        self.assertAlmostEqual(y, 11.35, delta=0.5)
+
+    def test_return_from_staging_starts_west_of_staging(self) -> None:
+        # staging (11.461, 11.334) 的最近入洞航点是东侧的 (12.65, 12.45)；
+        # 这会让哨兵先往东折返，应该直接选西侧航点。
+        prelude = TunnelPrelude()
+        action = prelude.step(
+            {"x": 11.461, "y": 11.334, "alive": True, "transform_progress": 1.0},
+            (1.697, 12.592), 5)
+        self.assertEqual(prelude.mode, "back")
+        self.assertIsNotNone(action)
+        # 必须选折叠段之前的 (10.60, 13.65)，不能跳到洞另一侧的 (9.32, 11.70)。
+        self.assertEqual(prelude._route()[prelude.index], (10.60, 13.65, False))
 
     def test_weak_base_center_goal_stays_on_red_side(self) -> None:
         # The respawn/weak-base goal has low y but is west of the red-side

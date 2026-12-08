@@ -149,7 +149,9 @@ class Executor:
             # cross the rune/wall.  Use the arena waypoint graph when it is
             # available instead of pressing straight into the obstacle.
             arena = obs.get("arena")
-            if arena:
+            # 已经在 rune 北侧时，到 staging 的直线是空的；再走 arena 路径图
+            # 会先绕到 (10.1, 13.5) 再折回来，形成一次明显回摆。
+            if arena and float(sentry["y"]) <= 10.5:
                 move = self.sdk.navigate(sentry, moving_goal, arena)
                 action: dict[str, Any] = {"move": [move[0] * self.speed,
                                                    move[1] * self.speed]}

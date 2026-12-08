@@ -61,6 +61,7 @@
 
 ### Fixed
 
+- 回城 staging 段在 rune 北侧改走直线，避免 arena 路径图先绕到 (10.1, 13.5) 再折回；回程入洞从 staging 出发时只选折叠段之前的西侧航点，避免选中洞另一侧的 (9.32, 11.70) 顶墙不动。
 - 高地驻留加成改为 `Outpost` / `Scan` 共用；己方前哨完全控制时 `Outpost` 也拿这份加成，避免同位置 `Scan` 压过 `Outpost` 而空站不打前哨。
 - 无头评估把 `--duration` 通过 `--match-duration` 传给 bridge，覆盖策略配置里的 `match.duration_s`。此前 180 s 测试仍按 420 s 计算免费补给批次，导致半血、弹药充足时误判有免费弹并提前回城。
 - 重置后 `nav.reached` / `nav.failed` 残留，下一次 `Navigate` 会误判“导航已结束但不在到达半径内”并反复失败；现在取消目标时清空旧结果。
