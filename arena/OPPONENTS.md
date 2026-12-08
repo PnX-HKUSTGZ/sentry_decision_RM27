@@ -108,3 +108,49 @@ python3 tools/opponent_variant.py dsv41_1017_pair \
   `.arena_data/strategy-library/versions/<sha>/strategies/` 并写 `active.json`。
 - 2026 规则的 73 个策略不要用于 2027 评估（`rules_profile` 不同，`load_submission` 会拒绝）。
 - `mode=adaptive` 是单机练习策略（对应某个机器人型号），不是整队对手，只能做单兵 1v1。
+## 实测标定（2026-12-08）
+
+用 `tools/rate_opponents.py` 对全部 22 个 2027 team 对手做了两轮：
+22 个 × 3 seed × 180 s（66 场），以及最接近的 6 个 × 3 seed × 420 s（18 场）。
+原生阵容，红方 2773，seed 固定 1/2/3。
+
+### 180 s vs 420 s（同 6 个对手、同 seed）
+
+| 对手 | 180 s | 420 s | 420 s 控制差 | 420 s 前哨差 |
+| --- | ---: | ---: | ---: | ---: |
+| `step5_2027_echo` | 2/1 | **0/3** | −51.7 | −167 |
+| `gpt61_sol_max_2027` | 3/0 | **1/2** | +28.6 | +253 |
+| `dsv41_1017_pair_omni` | 2/1 | **1/2** | −312.2 | −167 |
+| `gemini38_2027_tech_overload` | 2/1 | 2/1 | +450.0 | −7 |
+| `claude_opus55_xhigh_2027_hold` | 3/0 | 2/1 | +22.9 | −87 |
+| `gpt61_2027_lineup_serial` | 3/0 | 3/0 | +165.3 | +160 |
+
+**结论一：180 s 不能用。** 我们的策略慢启动、后期接管，180 s 截断会系统性高估
+（sol_max 从 3/0 变 1/2，step5 从 2/1 变 0/3）。标定与调参统一用 420 s。
+
+**结论二：当前最大的问题是己方前哨守不住。** step5 与 `dsv41_1017_pair_omni`
+三局里我们的前哨被拆到 0~500，哨兵常以 40 血收场、每局阵亡 1~2.3 次；
+而伤害并不低（2453~3585），说明是站位/撤退问题，不是火力问题。
+
+### 建议的调优对手集
+
+| 用途 | 对手 | 理由 |
+| --- | --- | --- |
+| 主力 | `step5_2027_echo` | 0/3，最硬；压测止损与回防 |
+| 主力 | `gpt61_sol_max_2027` | 1/2，最接近的强队，控制差小 |
+| 主力 | `dsv41_1017_pair_omni` | 1/2，高方差（被 995 控一局），检验对抗全向机动 |
+| 验收 | `gemini38_2027_tech_overload` | 2/1，赢的两局控制很高，输的一局崩 |
+| 验收 | `claude_opus55_xhigh_2027_hold` | 2/1，低控制慢局，检验耐心 |
+| 验收 | `gpt61_2027_lineup_serial` | 3/0，舒适区，防止调参把基本盘调坏 |
+
+主力集同代必须固定（所有候选面对同一组），验收集只在收尾时用。
+
+```bash
+# 重建标定报告（不重跑）
+python3 tools/rate_opponents.py --report-only --duration 420 --seeds 1 2 3 \
+  --out-dir arena/records/rate420
+
+# 对新对手补一场标定
+python3 tools/rate_opponents.py --duration 420 --seeds 1 2 3 \
+  --opponents step5_2027_echo,gpt61_sol_max_2027 --workers 6
+```
