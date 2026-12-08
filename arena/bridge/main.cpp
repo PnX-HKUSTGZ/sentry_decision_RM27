@@ -171,6 +171,7 @@ class Bridge {
                     world.upstream.self_ammo, max_hp_);
     response["posture"] = posture.posture;
     response["posture_enhanced"] = posture.enhanced;
+    response["game_time_remaining"] = world.upstream.game_time_remaining;
     response["emergency"] = safe.emergency;
     response["reasons"] = safe.reasons;
     response["rationale"] = runner_->last_rationale();
@@ -216,10 +217,13 @@ class Bridge {
 
 int main(int argc, char** argv) {
   std::string config_path = "config/profiles_arena_utility.yaml";
+  double match_duration_s = -1.0;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--config" && i + 1 < argc) {
       config_path = argv[++i];
+    } else if (arg == "--match-duration" && i + 1 < argc) {
+      match_duration_s = std::stod(argv[++i]);
     } else {
       std::cerr << "unknown argument: " << arg << std::endl;
       return 2;
@@ -241,14 +245,18 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  const auto max_hp = loaded.config.number("self.max_hp");
-  const auto duration_s = loaded.config.number("match.duration_s");
+  auto config = loaded.config;
+  if (match_duration_s > 0.0) {
+    config.numbers["match.duration_s"] = match_duration_s;
+  }
+  const auto max_hp = config.number("self.max_hp");
+  const auto duration_s = config.number("match.duration_s");
   if (!max_hp.has_value() || !duration_s.has_value()) {
     std::cerr << "config needs self.max_hp and match.duration_s" << std::endl;
     return 1;
   }
 
-  Bridge bridge(loaded.config, static_cast<int>(*max_hp),
+  Bridge bridge(config, static_cast<int>(*max_hp),
                 Duration{static_cast<std::int64_t>(*duration_s * 1000.0)});
 
   std::cout << R"({"ready":true,"schema":1})" << std::endl;

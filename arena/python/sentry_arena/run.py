@@ -87,7 +87,8 @@ def main() -> int:
         metadata = dict(env.metadata)
         arena = state["observations"]["red"].get("arena")
         nav = {"reached": False, "failed": False}
-        with BridgeClient(config=config) as bridge, output.open("w", encoding="utf-8") as log:
+        with BridgeClient(config=config, match_duration=args.duration) as bridge, \
+                output.open("w", encoding="utf-8") as log:
             while True:
                 obs = state["observations"]["red"]
                 if arena is not None:

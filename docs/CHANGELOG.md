@@ -61,6 +61,7 @@
 
 ### Fixed
 
+- 无头评估把 `--duration` 通过 `--match-duration` 传给 bridge，覆盖策略配置里的 `match.duration_s`。此前 180 s 测试仍按 420 s 计算免费补给批次，导致半血、弹药充足时误判有免费弹并提前回城。
 - 重置后 `nav.reached` / `nav.failed` 残留，下一次 `Navigate` 会误判“导航已结束但不在到达半径内”并反复失败；现在取消目标时清空旧结果。
 - 低弹且已在基地时策略反复选择 `Heal`（满血立即成功），任务态反复回到 `idle` 且弹药不增加；现在买弹由独立 Resource 辅助栏处理，主栏不再因此空转。
 - `RosIoNode::status` 只在发送导航目标后置 `nav.valid`，导致首个 `Navigate` 永远无法启动；现在以 action server 就绪为可用条件，并在查询时刷新心跳。
