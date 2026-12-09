@@ -387,6 +387,8 @@ def main() -> int:
     parser.add_argument("--margin-scale", type=float, default=200.0)
     parser.add_argument("--paired-base", action="store_true",
                         help="用同一 seed 的 base 结果做配对差评分")
+    parser.add_argument("--params-file", type=Path, default=None,
+                        help="JSON 列表，直接评估给定参数向量（确认/复核用）")
     parser.add_argument("--teammates", choices=("baseline", "idle"), default="baseline")
     parser.add_argument("--out-dir", type=Path, default=REPO / "arena/records/tune")
     parser.add_argument("--timeout", type=int, default=300)
@@ -407,6 +409,24 @@ def main() -> int:
     neutral = dict(NEUTRAL)
     neutral_id, neutral_profile = make_profile(neutral, args.duration)
     base_id, base_profile = make_profile(base, args.duration)
+
+    if args.params_file:
+        entries = json.loads(args.params_file.read_text(encoding="utf-8"))
+        candidates = []
+        for entry in entries:
+            params = entry.get("params", entry) if isinstance(entry, dict) else entry
+            params = {str(key): float(value) for key, value in params.items()}
+            cid, profile = make_profile(params, args.duration)
+            candidates.append((cid, profile, params))
+        base_id = candidate_id(base)
+        if base_id not in {item[0] for item in candidates}:
+            print("warning: base 不在候选里，配对差会退化为绝对分", file=sys.stderr)
+        rows = evaluate(candidates, args.seeds, args)
+        summaries = summarize(candidates, rows, args.fitness, args.margin_scale,
+                              args.paired_base, base_id)
+        write_report(args.out_dir / "confirm-report.json", args, summaries)
+        print(f"report={args.out_dir / 'confirm-report.json'}")
+        return 0
     candidates: list[tuple[str, Path, dict]] = []
     candidates.append((neutral_id, neutral_profile, neutral))
     candidates.append((base_id, base_profile, base))
