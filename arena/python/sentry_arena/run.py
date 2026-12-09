@@ -18,6 +18,10 @@ DEFAULT_BATTLE_SETTINGS = {
     "projectile_spread_half_angle_deg.17mm": 1.2,
     "projectile_spread_half_angle_deg.42mm": 0.9,
 }
+# 队友（1/3/4/6）用规则书基线：重型会去资源岛取件并做 1-4 级装配。
+# gpt61_sol_max 的基线把重型锚在己方基地，整场不做经济，评估时会被压着打。
+DEFAULT_BASELINE = (REPO / "arena/runtime/arena-strategies/strategies"
+                    / "claude_opus55_xhigh_2027_team/strategy.py")
 sys.path.insert(0, str(REPO / "arena/python"))
 
 from sentry_arena.bridge_client import BridgeClient  # noqa: E402
@@ -95,7 +99,9 @@ def main() -> int:
     executor = Executor(sdk, speed=args.speed, start_delay=args.start_delay)
     teammates = None
     if args.teammates == "baseline":
-        baseline = args.baseline or app / "examples/gpt61_sol_max_2027/strategy.py"
+        baseline = Path(args.baseline) if args.baseline else DEFAULT_BASELINE
+        if not baseline.is_file():
+            baseline = app / "examples/gpt61_sol_max_2027/strategy.py"
         teammates = TeammatePolicy(sdk, Path(baseline))
         executor.drive_fn = teammates.module.drive
     tasks: Counter[str] = Counter()

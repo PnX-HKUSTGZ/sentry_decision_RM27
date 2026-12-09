@@ -15,6 +15,17 @@ REPO = Path(__file__).resolve().parents[1]
 LIBRARY = REPO / "arena/runtime/arena-strategies/strategies"
 RUNNER = REPO / "arena/python/sentry_arena/run.py"
 RULES = "rmuc-2027-v1.0.0-arena-v1"
+# 钻规则空子：派一台机器人在敌方基地卡背面停车，靠“同时控制双方基地卡 +3/s”吃分。
+# 这些策略不参与标定与调优（见 arena/OPPONENTS.md）。
+EXCLUDED = {
+    "deepseek_flash_2027_anchor",
+    "dsv41_1017_sentry",
+    "dsv41_1017_sentry_dual_arm",
+    "dsv41_1017_pair",
+    "dsv41_1017_pair_omni",
+    "dsv41_1017_pair_s2772",
+    "dsv41_1017_heavy",
+}
 
 
 def strategies(filter_text: str | None) -> list[tuple[str, Path, dict]]:
@@ -24,6 +35,8 @@ def strategies(filter_text: str | None) -> list[tuple[str, Path, dict]]:
         if data.get("rules_profile") != RULES or data.get("mode") != "team":
             continue
         key = manifest.parent.name
+        if key in EXCLUDED:
+            continue
         if filter_text and filter_text not in key:
             continue
         rows.append((key, manifest.parent, data))

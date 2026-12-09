@@ -20,6 +20,23 @@ Arena-1 的在线策略库（`https://github.com/RM-Arena/Arena-Strategies`）�
 | 2027 squad / distributed | 1 / 1 |
 | 2026 规则（不可用于 2027 评估） | 73 |
 
+## 评估设定（2026-12-09 起）
+
+- **队友 baseline**：1/3/4/6 使用规则书基线 `claude_opus55_xhigh_2027_team`——重型会去资源岛取件、做 1–4 级装配。此前用 `gpt61_sol_max_2027` 基线，重型全程锚定己方基地、不做经济，评估会被压着打。
+- **排除钻规则空子的对手**：派一台机器人在敌方基地卡背面停车，靠“同时控制双方基地卡 +3/s”吃分。以下 7 个不再参与标定与调优：
+
+```text
+deepseek_flash_2027_anchor
+dsv41_1017_sentry
+dsv41_1017_sentry_dual_arm
+dsv41_1017_pair
+dsv41_1017_pair_omni
+dsv41_1017_pair_s2772
+dsv41_1017_heavy
+```
+
+排除后剩 **15 个** 2027 team 对手（`dsv41_2027_control` 打的是前哨卡，保留）。
+
 ## 2027 team 模式全表
 
 风格分来自各策略的 `showcase.json`（A 进攻 / D 防守 / O 目标 / T 协同 / Ad 应变）。
@@ -100,7 +117,9 @@ python3 tools/opponent_variant.py dsv41_1017_pair \
   本地已有整份解包目录，按上面的路径用法即可；如需在 GUI 里选，手工复制到
   `.arena_data/strategy-library/versions/<sha>/strategies/` 并写 `active.json`。
 - 2026 规则的 73 个策略不要用于 2027 评估（`rules_profile` 不同，`load_submission` 会拒绝）。
-- `mode=adaptive` 是单机练习策略（对应某个机器人型号），不是整队对手，只能做单兵 1v1。## 实测标定（2026-12-08，修复卡死之后）
+- `mode=adaptive` 是单机练习策略（对应某个机器人型号），不是整队对手，只能做单兵 1v1。## 实测标定（2026-12-08，旧口径，已作废）
+
+> 旧口径用了 gpt61 队友基线并包含上面 7 个偷家策略；新口径的重跑见文末。
 
 用 `tools/rate_opponents.py` 对全部 22 个 2027 team 对手跑 **420 s × 3 seed**（66 场），
 原生阵容（红 2773、蓝保留 2771/2772），seed 固定 1/2/3。
