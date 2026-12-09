@@ -13,6 +13,12 @@ class _SDK:
     def nearest_enemy(_sentry, _obs):
         return None
 
+    @staticmethod
+    def navigate(robot, point, _arena):
+        dx, dy = point[0] - robot["x"], point[1] - robot["y"]
+        gap = (dx * dx + dy * dy) ** 0.5 or 1.0
+        return (dx / gap, dy / gap)
+
 
 def _obs() -> dict:
     return {
@@ -125,6 +131,43 @@ class ExecutorContractTest(unittest.TestCase):
             action, _ = executor.act(obs, decision)
             move = action["move"]
         self.assertGreater(abs(move[0]), 0.3, move)
+
+    def test_road_bumps_recovery_shoves_then_pushes(self) -> None:
+        obs = _obs()
+        obs["arena"] = {"terrain": [{"id": "red_road_bumps", "kind": "bumps",
+                                      "x": 5.21, "y": 12.91, "w": 2.4, "h": 2.09}]}
+        obs["robots"] = [{"slot": 7, "id": "red-7", "x": 6.87, "y": 13.3,
+                          "alive": True, "aim": 0.0, "pitch": 0.0, "power_limit": 50}]
+        decision = {"task": {"id": "Heal"}, "task_state": 5,
+                    "nav_goal": {"x": 1.697, "y": 12.592}, "nav_action": "send",
+                    "posture": "defense", "actions": []}
+        executor = Executor(_SDK())
+        moves = []
+        for step in range(45):
+            obs["time"] = 10.0 + step * 0.1
+            action, _ = executor.act(obs, decision)
+            moves.append(tuple(round(v, 3) for v in action["move"]))
+        # 2.5 s 内没有靠近目标：先向路沿（-y）短推 0.6 s，再朝己方基地
+        # 方向（-x）全功率爬坡。实测只有这个方向能爬出凹槽。
+        self.assertIn((0.0, -0.9), moves, moves)
+        self.assertIn((-0.9, 0.0), moves, moves)
+        self.assertLess(moves.index((0.0, -0.9)), moves.index((-0.9, 0.0)))
+
+    def test_road_bumps_recovery_leaves_a_moving_sentry_alone(self) -> None:
+        obs = _obs()
+        obs["arena"] = {"terrain": [{"id": "red_road_bumps", "kind": "bumps",
+                                      "x": 5.21, "y": 12.91, "w": 2.4, "h": 2.09}]}
+        executor = Executor(_SDK())
+        for step in range(45):
+            obs["time"] = 10.0 + step * 0.1
+            obs["robots"] = [{"slot": 7, "id": "red-7", "x": 7.5 - step * 0.02,
+                              "y": 13.3 - step * 0.005, "alive": True, "aim": 0.0,
+                              "pitch": 0.0}]
+            action, _ = executor.act(obs, {"task": {"id": "Heal"}, "task_state": 5,
+                                           "nav_goal": {"x": 1.697, "y": 12.592},
+                                           "nav_action": "send", "actions": []})
+            self.assertNotEqual(action["move"], [0.0, -0.9])
+            self.assertNotEqual(action["move"], [-0.9, 0.0])
 
     def test_stationary_sentry_spins_hull(self) -> None:
         decision = {

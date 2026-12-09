@@ -51,6 +51,11 @@ class Executor:
         self.drive_escape_until = -1.0
         self.drive_escape_sign = 1.0
         self.drive_escape_move = (0.0, 0.0)
+        # 公路减速带（起伏路段）自复位：卡在凹槽里时先向路沿侧推一下，
+        # 再沿槽轴全功率爬坡。见 _bump_recovery。
+        self.bump_anchor: tuple[float, float, float] | None = None
+        self.bump_until = -1.0
+        self.bump_mode: str | None = None
 
     def _goal(self, decision: dict[str, Any]) -> tuple[float, float] | None:
         goal = decision.get("nav_goal")
@@ -149,6 +154,80 @@ class Executor:
         self.supply_exit_stage = stage
         return stage
 
+    def _bump_recovery(self, sentry: dict[str, Any], obs: dict[str, Any],
+                       goal: tuple[float, float] | None, now: float) -> dict[str, Any] | None:
+        """Last-resort net for a chassis wedged on the road bumps (起伏路段).
+
+        Measured on deterministic replays: in a hump trough at an angle a
+        full-speed drive at the goal moves the chassis 4 mm in 3 s (one
+        wheel carries no load), and the generic perpendicular escape only
+        shuttles it along the trough -- in ``control-s3`` for 170 s until
+        it died there.  A short shove toward the kerb re-seats the wheels;
+        some wedged states then climb out under a full-power push toward
+        home, but not all of them do, so the real fix is that the router
+        below never enters the pocket.  The humps are ridges along y, so
+        the climb always happens along x and the shove along y.
+        """
+        if goal is None or not sentry.get("alive"):
+            self.bump_anchor = None
+            self.bump_until = -1.0
+            self.bump_mode = None
+            return None
+        arena = obs.get("arena") or {}
+        team = obs.get("team", "red")
+        rect = None
+        for terrain in arena.get("terrain") or []:
+            if terrain.get("kind") != "bumps":
+                continue
+            if terrain.get("id") != f"{team}_road_bumps":
+                continue
+            rect = (float(terrain["x"]), float(terrain["y"]),
+                    float(terrain["x"]) + float(terrain["w"]),
+                    float(terrain["y"]) + float(terrain["h"]))
+        if rect is None:
+            return None
+        x0, y0, x1, y1 = rect
+        x, y = float(sentry["x"]), float(sentry["y"])
+        if not (x0 - 0.1 <= x <= x1 + 0.1 and y0 - 0.1 <= y <= y1 + 0.1):
+            self.bump_anchor = None
+            self.bump_until = -1.0
+            self.bump_mode = None
+            return None
+        # A goal that itself stands on the humps is a legitimate crossing.
+        if x0 <= goal[0] <= x1 and y0 <= goal[1] <= y1:
+            return None
+        # Progress is measured toward the goal, not as displacement: the
+        # perpendicular escape shuttles the chassis 1.3 m along the trough
+        # and would otherwise look like progress forever.
+        gap = math.hypot(goal[0] - x, goal[1] - y)
+        if self.bump_anchor is None:
+            self.bump_anchor = (gap, now)
+            return None
+        best, at = self.bump_anchor
+        if gap < best - 0.25:
+            # Closing in: the router is coping, so stay out of its way.
+            self.bump_anchor = (gap, now)
+            self.bump_until = -1.0
+            self.bump_mode = None
+            return None
+        if now - at < 2.5:
+            return None
+        # The wedge only opens toward the own base: that is the way the
+        # chassis slid onto the hump, and the measured escape climbs out
+        # there.  Pushing back out the other way stalls (4 mm in 3 s).
+        base = (obs.get("bases") or {}).get(team) or {}
+        push_dir = -1.0 if float(base.get("x", 0.0)) < x else 1.0
+        # The kerb side, not the nearer rect edge: near the field wall the
+        # nearer edge is the wall itself, and shoving into it does nothing.
+        shove_dir = 1.0 if y < 7.5 else -1.0
+        if self.bump_mode is None or now >= self.bump_until:
+            self.bump_mode = "push" if self.bump_mode == "shove" else "shove"
+            self.bump_until = now + (0.6 if self.bump_mode == "shove" else 2.4)
+        power = min(200.0, float(sentry.get("power_limit", 45) or 45))
+        if self.bump_mode == "shove":
+            return {"move": [0.0, 0.9 * shove_dir], "power": power}
+        return {"move": [0.9 * push_dir, 0.0], "power": power}
+
     def _pinned_escape(self, sentry: dict[str, Any], now: float,
                        goal: tuple[float, float]) -> dict[str, Any] | None:
         """Drive a perpendicular escape when the router makes no progress."""
@@ -187,6 +266,9 @@ class Executor:
             self.supply_exit_stage = None
             self.progress_anchor = None
             self.drive_escape_until = -1.0
+            self.bump_anchor = None
+            self.bump_until = -1.0
+            self.bump_mode = None
         # The real ROS layer cancels Nav2 on nav_action=cancel.  The Arena
         # adapter must mirror that even if a stale nav_goal is still present
         # in the decision payload; otherwise baseline movement or an old goal
@@ -201,6 +283,11 @@ class Executor:
             self.last_goal = None
             self.reached_reported = False
             return {}, False, False
+
+        # 公路减速带会把车体卡在凹槽里：先自复位，再交给路由。
+        bump = self._bump_recovery(sentry, obs, goal, now)
+        if bump is not None:
+            return bump, False, False
 
         moving_goal = self._highland_exit_goal(sentry, obs, goal)
         if self.highland_exit_stage is None:
@@ -283,7 +370,9 @@ class Executor:
                 return {}, True, False
             return {}, False, False
 
-        use_arena_router = int(decision.get("task_state", 0)) == 5 and obs.get("arena")
+        # 2027 场地里，基线 drive 会把哨兵带进公路起伏带的死胡同并从上面卡住；
+        # 直接用场地自带的 waypoint 图 + _square_to_bumps（会先转正车头再爬）。
+        use_arena_router = bool(obs.get("arena"))
         if self.drive_fn is not None and not use_arena_router:
             fields = self.drive_fn(sentry, moving_goal, obs, self.stuck_memory,
                                    tolerance=self.arrive_radius)

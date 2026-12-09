@@ -62,8 +62,11 @@ utility:
 
 resource:
   enabled: true
-  low_ammo: 80
-  batch: 100
+  # 17mm 兑换上限是 1000 发/队，和 1/3/4 号共用；基线队友一开场就各买
+  # 150，整场能吃掉 900 发，哨兵只买到 100 发就得反复回补给。提前、
+  # 成批地买，哨兵一次出勤能多打一轮前哨。
+  low_ammo: 150
+  batch: 300
   reserve_coins: 150
   dwell_s: 0.5
   retry_s: 2.0
