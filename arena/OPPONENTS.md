@@ -176,5 +176,54 @@ python3 tools/rate_opponents.py --report-only --duration 420 --seeds 1 2 3 \
 
 # 只补某几个对手
 python3 tools/rate_opponents.py --duration 420 --seeds 1 2 3 \
-  --opponents step5_2027_echo,gpt61_sol_max_2027 --workers 6
+  --opponents step5_2027_echo,gpt61_sol_max_2027 --workers 6## 实测标定（2026-12-09，新口径）
+
+15 个 2027 team 对手 × 3 seed × 420 s（45 场），队友为 claude 规则书基线，
+红方 7 号由 C++ 战略层控制，蓝方保留原生阵容。
+
+| 对手 | 蓝 7 | 胜/负 | 控制差 | 前哨差 | 伤害 | 阵亡 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `gpt61_2027_lineup_serial` | 2772 | 3/0 | +976.8 | +267 | 4355 | 0.00 |
+| `gpt61_2027_lineup_dual_arm` | 2772 | 3/0 | +735.3 | +320 | 3947 | 0.00 |
+| `dsv41_2027_control` | 2771 | 3/0 | +506.8 | +225 | 1935 | 0.00 |
+| `gpt61_2027_trident` | 2772 | 3/0 | +492.1 | -20 | 5159 | 0.00 |
+| `gemini38_2027_hunter` | 2771 | 3/0 | +470.5 | +25 | 4479 | 1.33 |
+| `gpt61_2027_lineup_assault` | 2771 | 3/0 | +380.3 | +200 | 4990 | 0.00 |
+| `gemini38_2027_blitz` | 2771 | 3/0 | +343.8 | +240 | 4533 | 0.33 |
+| `step5_2027_echo` | 2771 | 2/1 | +342.7 | +28 | 3963 | 1.00 |
+| `gpt61_2027_lineup_omni` | 2771 | 2/1 | +288.5 | +100 | 3935 | 0.33 |
+| `gemini38_2027_tech_overload` | 2771 | 3/0 | +281.8 | +183 | 4176 | 0.67 |
+| `claude_opus55_xhigh_2027_hold` | 2771 | 3/0 | +222.9 | +75 | 3848 | 0.33 |
+| `gpt61_2027_pressure` | 2771 | 3/0 | +214.5 | -42 | 3812 | 0.33 |
+| `gpt61_sol_max_2027` | 2772 | 2/1 | +192.9 | +500 | 3292 | 0.00 |
+| `gpt61_2027_control` | 2771 | 2/1 | +149.6 | +210 | 3266 | 1.00 |
+| `claude_opus55_xhigh_2027_team` | 2771 | 1/2 | -79.7 | +123 | 2563 | 1.33 |
+
+总体 39 胜 6 负。唯一负战绩是对 `claude_opus55_xhigh_2027_team`（1/2）——
+它和我们的队友是同一套基线，所以这一局几乎就是**纯哨兵对哨兵**的比较。
+
+输的 6 局共性很明显：**阵亡**（claude seed2 死了 4 次、step5 seed3 死 3 次、
+control seed2 死 2 次）加上**己方前哨被打到 15~120 血**（pressure seed2、step5 seed2）。
+
+### 建议的调优对手集
+
+| 用途 | 对手 | 理由 |
+| --- | --- | --- |
+| 主力 | `claude_opus55_xhigh_2027_team` | 1/2、−80，唯一负战绩；纯哨兵对比 |
+| 主力 | `gpt61_2027_control` | 2/1、+150，seed2 只赢 14 |
+| 主力 | `gpt61_sol_max_2027` | 2/1、+193，seed3 只输 32 |
+| 验收 | `step5_2027_echo` | 2/1、+343，真实强队 |
+| 验收 | `gpt61_2027_lineup_omni` | 2/1、+289，全向阵容 |
+| 验收 | `gpt61_2027_pressure` | 3/0 但 seed2 前哨只剩 15 血 |
+
+主力集同代固定（所有候选面对同一组），验收集只在收尾时用。
+
+```bash
+# 重建报告（不重跑）
+python3 tools/rate_opponents.py --report-only --duration 420 --seeds 1 2 3 \
+  --out-dir arena/records/rate420-claude
+
+# 补测指定对手
+python3 tools/rate_opponents.py --duration 420 --seeds 1 2 3 \
+  --opponents claude_opus55_xhigh_2027_team,gpt61_2027_control --workers 6
 ```
