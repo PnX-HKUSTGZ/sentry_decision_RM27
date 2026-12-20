@@ -73,6 +73,12 @@ class UtilityTaskPolicy : public TaskPolicy {
   bool near_any_strike(const WorldState& world, Side side) const;
   double nearest_strike_distance(const WorldState& world, Side side) const;
   bool free_supply_ammo_pending(const WorldState& world) const;
+  // 软阈值（nav.ammo_soft_low）：低于它开始给回基地补给打分；
+  // 硬阈值（nav.low_ammo）：低于它回城分数直接压过所有其它任务。
+  double soft_low_ammo() const;
+  double ammo_pressure(const WorldState& world) const;
+  int unclaimed_supply_batches(const WorldState& world) const;
+  double resupply_need(const WorldState& world) const;
   bool is_gain_point(const std::string& name) const;
   bool is_highland(const std::string& name) const;
   bool is_buff(const std::string& name) const;

@@ -1,0 +1,165 @@
+# 2027 策略现状（Policy）
+
+> 定位：记录 RMUC 2027 哨兵策略**当前**的任务栏组织、额外机制与主策略打分结构。
+> 字段契约见 [../BELIEF.md](../BELIEF.md)，Task 定义见 [TASK_CATALOG.md](TASK_CATALOG.md)，
+> 分层 / 协议 / 仲裁见 [STRATEGY_LAYER.md](STRATEGY_LAYER.md)，点位见 [POINTS_2027.md](POINTS_2027.md)。
+> 具体数值参数不在本文，统一在 `config/policies/rmuc27_utility.yaml`（rule A/B 在 `rmuc27.yaml`）。
+
+## 1. 总览
+
+```text
+WorldModel.snapshot() → WorldState（含优势度、交战态、前哨趋势等派生状态）
+        │
+        ▼
+TaskRunner
+  ├─ 主任务栏：TaskPolicy（当前为 UtilityTaskPolicy）+ TaskRuntime
+  ├─ 辅助栏：ResourceController（本地买弹）
+  └─ 姿态栏：规划中（当前姿态由 Arena bridge 的 posture_for + executor 门控计算）
+        │ TaskOutput / ActionRequest / nav_goal
+        ▼
+SafetySupervisor → NavGoalTracker / ActionDispatcher → bridge → Arena executor
+```
+
+策略由 `TaskRunner` 组合：`TaskPolicy` 是纯函数，只输出一个 `TaskPlan`；`TaskRuntime` 持有任务生命周期；
+`ResourceController` 与主栏并列、独立 tick。当前默认配置（`rmuc27.yaml`）仍是 `RuleBasedTaskPolicy`，
+`rmuc27_utility.yaml` 的 `strategy.use_utility=true` 切换到 `UtilityTaskPolicy`（Arena 评估使用后者）。
+
+## 2. 任务栏
+
+### 2.1 主任务栏
+
+- 每时刻最多一个 active Task；`TaskPolicy` 在 `DecisionEpoch`（任务结束、事件）或无事件 1 s 门控时被调用。
+- Task 是原子行为，不内嵌其他 Task；任务定义与完成条件见 [TASK_CATALOG.md](TASK_CATALOG.md)。
+- 输出：`nav_goal`、`task_state`（1 Navigate / 2 Scan / 3 Outpost / 5 Heal / 6 Respawn，0 = idle）、`ActionRequest`。
+
+| Task | 角色 | 一句话 |
+| --- | --- | --- |
+| `Navigate` | 主栏 | 导航到命名点（选点即主策略的选点问题） |
+| `Scan` | 主栏 | 原地驻留 / 扫视，可开火；不自动结束，是默认兜底 |
+| `Outpost` | 主栏 | 只下发 `TaskState=kOutpost`，由自瞄拆前哨；不含导航 |
+| `Heal` | 主栏 | 回基地补给区或己方完全控制前哨增益点回血；基地确认免费发弹 |
+| `Respawn` | 主栏 | 发送免费复活确认并等待 |
+| `Resource` | 辅助栏 | 状态型本地买弹；不导航，不写主栏 `TaskState` |
+
+`Tunnel`、`Rune` 暂不做，没有对应 `TaskState`。
+
+### 2.2 Resource 辅助栏
+
+- 实现：`ResourceController`（[resource_controller.hpp](../../src/sentry_decision_core/include/sentry_decision_core/resource_controller.hpp)）+ `ResourceTask`。
+- 只做**本地** 17 mm 买弹（`DecisionActionKind::kAmmoExchange`，`kind=1`）；远程买弹 / 远程回血 / 立即复活在工厂里存在，但策略不生成。
+- 兑换点：`own_base_supply`、`own_outpost_buff`、`enemy_outpost_buff`（后两者要求己方完全控制且前哨存活）。
+- 触发：在兑换点驻留达到 `resource.dwell_s`、`self_ammo <= resource.low_ammo`、且不处于重试冷却；
+  基地还有未领取的免费批次时先让主栏 `Heal` 领免费弹，辅助栏不重复花金币。
+- 额度：`min(resource.batch, 剩余队上限 - 已兑换, coins - resource.reserve_coins)`，按最小兑换单位取整；
+  发送后 `ResourceTask` 只等 5 s 到账确认，不重发。
+- 与主栏关系：不改主栏 `task_state` / `nav_goal`；bridge 仅当主栏本拍没有 action 时才下发辅助栏动作。
+
+### 2.3 姿态栏（规划中，尚未实现）
+
+- 当前实现不在任务栏里：Arena bridge 的 `posture_for(task_state, hp, ammo, max_hp, invulnerable)` 按
+  当前任务、血量和弹药给出 `attack` / `defense` / `move` 与是否强化（`posture_enhanced`），
+  executor 再做 5 s 切换冷却、枪口对准门控（未对准不强化进攻、`Scan` 回退防御）和复活保护期覆盖。
+- 计划：收拢为 C++ 里的独立辅助栏（与 `ResourceController` 同构），阈值外置到配置，并消费血量安全度（§3.4）。
+- 前置缺口：`invulnerable`、枪口对准状态、当前姿态 / 强化预算计时尚未进入 `WorldState`；
+  真实 ROS 的 `DecisionCommand.msg` 也还没有姿态字段。
+
+## 3. 额外机制
+
+### 3.1 优势度 `AdvantageState`
+
+- 维护者：`WorldModel::update_advantage`；每 tick 更新，结果在 `WorldState.advantage`。
+- 组成：
+  - `macro`：无状态宏观项，由双方基地血量差、前哨血量差、前哨控制差加权（含 `utility.advantage_prior` 先验）；
+  - `micro`：有状态微观项，自身每掉一次血按 `掉血 / max_hp` 扣分，阵亡再扣一次，存活时按固定速率回升，限幅；
+  - `time_bonus`：开局优势项，随比赛时间衰减到 0；
+  - `raw = clamp(macro + micro + time_bonus)`，再按 `utility.advantage_filter_tau_s` 做一阶低通，得到 `value`。
+- 策略用法：`UtilityTaskPolicy` 只消费滤波后的 `value`（`valid=false` 时退化为只用宏观项公式）；
+  在 `score_navigate` 中按 `advantage * point_weight(point)` 叠加，即优势时倾向进攻半场、劣势时倾向己方半场点位。
+
+### 3.2 交战态 `EngagementState`
+
+- 维护者：`WorldModel::update_engagement`；结果在 `WorldState.engagement`。
+- 判定：自身掉血一定算交战；开火扣弹只在 `firing_is_engagement=true` 时算（bridge 在当前执行 `Outpost` 时传 `false`，拆前哨不算与机器人交战）。
+- `engaged` 为最近一次交战事件起 5 s 内为真。
+- 策略用法：交战时不再生成 `Outpost` 候选；给 `Scan` 加成交战加成；敌方前哨“可打”条件要求非交战。
+
+### 3.3 前哨站血量趋势 `OutpostTrend`
+
+- 维护者：`WorldModel::update_outpost_trend`；`our_outpost_trend` / `enemy_outpost_trend`。
+- 字段：`hp_delta_1s`（最近 1 s 血量差）与 `under_attack`（最近 1.5 s 内是否掉过血）。
+- 策略用法：`our_outpost_trend.under_attack` 计入 `own_risk`，提高回防 / 己方高地权重；
+  敌方趋势目前只记录、未参与打分；`hp_delta_1s` 目前只保留用于观测。
+
+### 3.4 血量安全度 `HpSafety`（规划中，未实现）
+
+- 方向与优势度相反：**越小越危险**；计划由 `WorldModel` 维护并放入 `WorldState`（字段表届时补进 BELIEF）。
+- 组成：
+  - `macro`：`hp / max_hp`，再减去弹量低于阈值时的线性惩罚；
+  - `micro`：非线性受击记忆——每次掉血按当前短时受击密度加权累加（同样掉血量时集中受击比分散受击更危险），
+    不做时间衰减，只在血量回满时清零；
+  - `raw = clamp(macro - micro_weight * micro)`，再经一阶低通滤波得到 `value`。
+- 策略用法（实现后）：回血/回城候选的生成与打分、占点驻留惩罚；姿态栏实现后可共用同一安全度。
+
+## 4. Policy（UtilityTaskPolicy）
+
+### 4.1 入口与流程
+
+`UtilityTaskPolicy::decide(world, active_task, history)` 是纯函数：
+
+1. 上游 / 自身无效或比赛非 running → 返回空计划；
+2. 自身血量 ≤0 → 直接选 `Respawn`；
+3. 由 `WorldState` 构造 Context（前哨控制 / 归属 / 风险 / 攻击 / 优势度 / 交战 / 血量弹药）；
+4. 生成候选 `Heal` / `Navigate` / `Outpost` / `Scan`（见 4.2）；
+5. 特殊过滤：低血（`critical_hp_ratio`）或正在 `Heal` 时，若候选里有 `Heal` 则只保留 `Heal`；
+   （注意：`Heal` 候选本身是否生成由 4.2 的条件决定，低血过滤不会凭空造出 `Heal`）
+6. 叠加续做 / 切换 / 上次任务修正（见 4.4）；
+7. 取最高分，写 `rationale`（top 3 候选及分数）。
+
+### 4.2 候选生成（硬条件）
+
+| 候选 | 生成条件（均为过滤，不满足则不出现） |
+| --- | --- |
+| `Heal` @ 基地 | 基地点有效，且满足任一：血量未满且 ≤ `nav.retreat_hp`、弹药低于 `nav.ammo_soft_low`、基地有未领取免费批次、已在基地且未满血。已在基地且有恢复需求时额外加固定优先级加成 |
+| `Heal` @ 前哨增益点 | 仅低血（同上）且**非**低弹（弹药 ≥ `nav.ammo_soft_low`）；区域优先级：位于中央 / 敌方区域且敌方前哨归我方完全控制且存活 → `enemy_outpost_buff`，否则位于中央 / 己方区域且己方前哨完全控制且存活 → `own_outpost_buff`；另加固定区域优先加成 |
+| `Navigate` | 对 8 个命名点逐个生成（基地补给、双方前哨 buff、双方前哨高地侧 / 对面 / 正面）；`own_base_supply` 在血量 ≤ `nav.retreat_hp` 时不生成（交给 `Heal`）；距目标点 ≤0.2 m 不生成该点；超时 `30 s` |
+| `Outpost` | 非交战、目标前哨归属敌方且血量 >0、自身在该侧任一打击点附近（`attack_radius`）；己方 / 敌方两侧各一候选 |
+| `Scan` | 始终生成（兜底） |
+
+`Resource` 不是主栏候选，由辅助栏单独处理。
+
+### 4.3 打分（软权重）
+
+所有候选生成后都是分数比较；硬条件只用于上表的合法性 / 触发条件。
+
+- **`Navigate`**：各命名点有各自的基础分，由前哨控制 / 归属 / 风险 / 攻击 / 占点 / 高地驻留等派生（`score_navigate`）；
+  基地补给点额外计入血量需求、低弹压力（见下），弹药低于 `nav.low_ammo` 时再加固定高额回城加成；
+  已在同一高地时同区点衰减、敌方半场按 `own_risk` 扣分；最后减去路程代价并叠加
+  `advantage * point_weight(point)`。
+- **`Heal`**：基地补给点按血量需求、低弹压力、极低血加分、路程代价打分；前哨增益点按血量需求、控制 / 风险 / 攻击等打分（`score_heal`）。
+- **`Outpost`**：按攻击强度、前哨血量、己方风险、是否已在高地 / 正面、是否需占点、低血低弹扣分、
+  敌方前哨早期时间窗惩罚（按距离衰减）、平静期加成、残血前哨加成、低血守位惩罚综合（`score_outpost`）。
+- **`Scan`**：默认低分兜底；位于增益点或高地时按控制 / 风险 / 驻留给分，交战时加成，
+  敌方前哨可打时让位给导航 / 进攻（`score_scan`）。
+- **低弹软打分**：两档阈值。`nav.ammo_soft_low` 决定何时开始把回基地当作候选并打分；
+  分数由剩余弹药压力（线性）和基地未领取免费批次加分组成（权重 `utility.supply_ammo_weight`、
+  `utility.supply_batch_weight`，批次按上限封顶）；弹药低于 `nav.low_ammo` 时仍保留固定高额回城加成，
+  即极低弹时压过其它候选。
+- **低血**：`nav.retreat_hp` 生成 `Heal` 候选；`utility.critical_hp_ratio` 作为“候选只剩 `Heal`”的过滤；
+  连续的血量需求进入 `Heal` / `Navigate` / `Outpost` / `Scan` 的分数。未来由 §3.4 的 `HpSafety` 统一承担“低血 + 被集火”的压力，
+  取代这些分散的硬编码阈值。
+
+### 4.4 续做与迟滞
+
+- 与 active task 完全相同的候选：加 `utility.continue_bonus`；与 active task 不同的候选：减 `utility.switch_penalty`；
+- 与 `HistoryView.previous_task` 相同的候选：加 `utility.last_call_bonus`；
+- 不设 `min_commit` / `lease`；是否可切换仍由任务级 `can_abort()` 决定，安全层可随时覆盖。
+- 除 `Heal` 的临界血过滤外，没有“强制任务”；低血 / 低弹、交战、优势度都是通过候选生成条件或加权实现。
+
+### 4.5 参数位置
+
+| 内容 | 配置 |
+| --- | --- |
+| 本策略全部打分权重、迟滞、阈值、低弹软打分权重 | `config/policies/rmuc27_utility.yaml`（`nav.*`、`utility.*`） |
+| 辅助栏买弹阈值 / 批量 / 保留金币 | 同上 `resource.*` |
+| 点位坐标 | 地图策略点位配置 / [POINTS_2027.md](POINTS_2027.md) |
+| rule-based A/B 基线 | `config/profiles_rmuc27.yaml` + `rmuc27.yaml`（`strategy.use_utility=false`） |

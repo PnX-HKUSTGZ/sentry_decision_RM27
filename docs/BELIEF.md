@@ -38,7 +38,7 @@ flowchart LR
 
 | 内容 | 文件 |
 | --- | --- |
-| `WorldState` / `UpstreamState` / `SelfState` / `NavState` / `EnemyState` / `AllyRobot` | `src/sentry_decision_core/include/sentry_decision_core/world_state.hpp` |
+| `WorldState` / `UpstreamState` / `SelfState` / `NavState` / `EnemyState` / `AllyRobot` / `OutpostTrend` / `EngagementState` / `AdvantageState` | `src/sentry_decision_core/include/sentry_decision_core/world_state.hpp` |
 | `GameStatus` / `EventCode` / `SentryInfo1/2/3` / `SentryStance` 与位段解码 | `src/sentry_decision_core/include/sentry_decision_core/referee_protocol.hpp` |
 | 消息定义（上行 / 下行） | `src/sentry_interfaces/msg/*.msg` |
 | 消息 -> `UpstreamState` 合并 | `src/sentry_decision_io/src/sentry_bridge.cpp` |
@@ -117,6 +117,11 @@ flowchart LR
 | --- | --- | --- | --- |
 | `supply_claimed_minutes` | int | `TaskRunner` 信念跟踪 | 己方补给区免费发弹已领取到第几个整分钟；只在补给区内观测到 `self_ammo` 正增量、且 `info1.ammo_exchanged_local` 未同步增加时更新 |
 | `our_outpost_trend` / `enemy_outpost_trend` | `OutpostTrend` | `WorldModel` | 前哨站最近 1 s 血量差 + 最近 1.5 s 是否掉血；只供策略判断，不进入上行/下行协议 |
+| `engagement` | `EngagementState` | `WorldModel` | 交战态：自身掉血，或非 `Outpost` 任务下开火扣弹时记一次交战，`engaged` 持续 5 s；`last_target` / `last_shot` / `last_damage` 为最近一次事件时间。`firing_is_engagement` 由调用方（bridge）按当前是否在做 `Outpost` 任务传入 |
+| `advantage` | `AdvantageState` | `WorldModel` | 运行时优势度：`macro`（基地/前哨血量差与控制差）+ `micro`（自身掉血累计，含阵亡惩罚，随时间回升）+ `time_bonus`（开局优势，随时间衰减）；限幅后做一阶低通，`value` 为策略消费值，`macro` / `micro` / `time_bonus` 保留原始分量用于观测；`valid=false` 时策略退回只用宏观项 |
+
+> 后续新增的派生状态（如血量安全度 `HpSafety`）在实现后补入本表；字段的语义与策略用法见
+> [strategy_2027/POLICY.md](strategy_2027/POLICY.md)。
 
 ## 5. SelfState 字段
 

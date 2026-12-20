@@ -616,6 +616,75 @@ void test_advantage_bias_prefers_enemy_side() {
   CHECK(target_of(plan) == "enemy_outpost_side");
 }
 
+
+PolicyConfig make_soft_ammo_config() {
+  PolicyConfig config = make_config();
+  config.numbers["nav.low_ammo"] = 5.0;
+  config.numbers["nav.ammo_soft_low"] = 50.0;
+  config.numbers["utility.supply_ammo_weight"] = 12.0;
+  config.numbers["utility.supply_batch_weight"] = 1.5;
+  return config;
+}
+
+// 软阈值 50 之上不应因为弹药回城（满弹/半弹都在外打）。
+void test_ammo_above_soft_threshold_does_not_return_home() {
+  const PolicyConfig config = make_soft_ammo_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方高地
+  world.upstream.game_time_remaining = 420;
+  world.upstream.self_ammo = 80;
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(target_of(plan) != "own_base_supply");
+}
+
+// 20 发（低于软阈值 50、无免费批次）时回城；45 发时仍继续打。
+void test_soft_threshold_scales_with_remaining_ammo() {
+  const PolicyConfig config = make_soft_ammo_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);
+  world.upstream.game_time_remaining = 420;
+  world.upstream.self_ammo = 45;
+  TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  const std::string at_45 = target_of(plan);
+  world.upstream.self_ammo = 20;
+  plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(target_of(plan) == "own_base_supply");
+  CHECK(at_45 != "own_base_supply");
+}
+
+// 未领取的免费批次越多，同样的剩余弹药越愿意回城。
+void test_unclaimed_free_batches_push_resupply_higher() {
+  const PolicyConfig config = make_soft_ammo_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);
+  world.upstream.self_ammo = 30;
+  world.supply_claimed_minutes = 0;
+  world.upstream.game_time_remaining = 420;  // 0 批
+  TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  const std::string no_batch = target_of(plan);
+  world.upstream.game_time_remaining = 120;  // elapsed 300 -> 5 批，封顶 4 批
+  plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(target_of(plan) == "own_base_supply");
+  CHECK(no_batch != "own_base_supply");
+}
+
+// 低于硬阈值 5 发时回城压过抢点，哪怕只剩 4 发也优先补给。
+void test_hard_low_ammo_still_forces_return() {
+  const PolicyConfig config = make_soft_ammo_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);
+  world.upstream.enemy_outpost_control = OutpostControl::kOwnTemporary;
+  world.upstream.self_ammo = 4;
+  world.upstream.game_time_remaining = 420;
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(target_of(plan) == "own_base_supply");
+}
 }  // namespace
 
 int main() {
@@ -655,6 +724,10 @@ int main() {
   test_enemy_outpost_early_penalty_suppresses_outpost();
   test_advantage_bias_prefers_enemy_side();
   test_leave_own_highland_for_enemy_outpost();
+  test_ammo_above_soft_threshold_does_not_return_home();
+  test_soft_threshold_scales_with_remaining_ammo();
+  test_unclaimed_free_batches_push_resupply_higher();
+  test_hard_low_ammo_still_forces_return();
 
   if (g_failures == 0) {
     std::printf("all utility policy tests passed\n");

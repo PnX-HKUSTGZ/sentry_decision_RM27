@@ -12,7 +12,10 @@ match:
 nav:
   retreat_hp: 100
   recovery_hp: 400
-  low_ammo: 50
+  # 低弹分两档：低于 ammo_soft_low 开始给回基地补给打分（按剩余弹药和
+  # 基地未领取的免费批次加分）；低于 low_ammo 时回城分数直接压过其它任务。
+  low_ammo: 5
+  ammo_soft_low: 50
   supply_ammo: 150
   patrol_dwell_s: 5.0
 
@@ -49,6 +52,10 @@ utility:
   gain_hold_bonus: 2.0
   engaged_scan_bonus: 2.5
   strike_low_hp_penalty: 1.5
+  # 低弹回城软打分：弹药压力（0..1，50 发为 0、0 发为 1）乘该权重，
+  # 加上每批未领取的基地免费发弹（最多 4 批）的加分。
+  supply_ammo_weight: 12.0
+  supply_batch_weight: 1.5
   # 点位战略权重：own 半场为负，enemy 半场为正，乘以 advantage。
   point_weight:
     own_base_supply: -0.1
