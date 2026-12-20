@@ -79,6 +79,12 @@ class UtilityTaskPolicy : public TaskPolicy {
   double ammo_pressure(const WorldState& world) const;
   int unclaimed_supply_batches(const WorldState& world) const;
   double resupply_need(const WorldState& world) const;
+  // 自身血量安全度（0..1，越小越危险）。直接取 WorldModel 的结果；
+  // 手写 WorldState 的单测里退回血量比例，保持旧行为。
+  double self_safety(const WorldState& world) const;
+  double self_safety_need(const WorldState& world) const;
+  // 安全度低于 safety_consider 的程度（0..1），用于占点/深入惩罚。
+  double self_safety_danger(const WorldState& world) const;
   bool is_gain_point(const std::string& name) const;
   bool is_highland(const std::string& name) const;
   bool is_buff(const std::string& name) const;
@@ -111,6 +117,11 @@ class UtilityTaskPolicy : public TaskPolicy {
   double gain_hold_bonus_ = 2.0;        // 已在增益区时 Outpost/Scan 共用的驻留加成
   double engaged_scan_bonus_ = 2.5;     // 交战中从 Outpost 切到 Scan
   double strike_low_hp_penalty_ = 1.5;  // 低血时不要继续占射击位
+  double strike_low_ammo_penalty_ = 1.0;  // 低弹时不要继续占射击位
+  double safety_consider_ = 0.5;        // 低于它就生成回血候选并开始扣占点分
+  double safety_critical_ = 0.3;        // 低于它只保留 Heal 候选
+  double safety_weight_ = 1.0;          // 安全度缺口在回血/回城分里的权重
+  double safety_risk_weight_ = 0.7;     // 敌方半场导航按低安全度扣分的上限
   std::map<std::string, double> point_weight_;
 };
 

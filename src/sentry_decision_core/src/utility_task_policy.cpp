@@ -130,6 +130,21 @@ UtilityTaskPolicy::UtilityTaskPolicy(const PolicyConfig& config) : config_(confi
   if (const auto value = config_.number("utility.strike_low_hp_penalty")) {
     strike_low_hp_penalty_ = std::max(0.0, *value);
   }
+  if (const auto value = config_.number("utility.strike_low_ammo_penalty")) {
+    strike_low_ammo_penalty_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.safety_consider")) {
+    safety_consider_ = clamp01(*value);
+  }
+  if (const auto value = config_.number("utility.safety_critical")) {
+    safety_critical_ = clamp01(*value);
+  }
+  if (const auto value = config_.number("utility.safety_weight")) {
+    safety_weight_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.safety_risk_weight")) {
+    safety_risk_weight_ = std::max(0.0, *value);
+  }
 
   // 点位战略权重：默认 0，生产 profile 显式启用。
   point_weight_ = {
@@ -256,6 +271,25 @@ double UtilityTaskPolicy::resupply_need(const WorldState& world) const {
   return ammo_weight * pressure + batch_weight * static_cast<double>(batches);
 }
 
+double UtilityTaskPolicy::self_safety(const WorldState& world) const {
+  if (world.hp_safety.valid) {
+    return clamp01(world.hp_safety.value);
+  }
+  const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
+  return clamp01(static_cast<double>(world.upstream.self_hp) / std::max(1, max_hp));
+}
+
+double UtilityTaskPolicy::self_safety_need(const WorldState& world) const {
+  return clamp01(1.0 - self_safety(world));
+}
+
+double UtilityTaskPolicy::self_safety_danger(const WorldState& world) const {
+  if (safety_consider_ <= 0.0) {
+    return 0.0;
+  }
+  return clamp01((safety_consider_ - self_safety(world)) / safety_consider_);
+}
+
 double UtilityTaskPolicy::outpost_hp_ratio(int hp) const {
   return clamp01(static_cast<double>(hp) / kOutpostMaxHp);
 }
@@ -353,11 +387,12 @@ double UtilityTaskPolicy::score_navigate(const WorldState& world, const Context&
   const auto& up = world.upstream;
   const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
   const double hp_need = clamp01(1.0 - static_cast<double>(up.self_hp) / std::max(1, max_hp));
+  const double safety_need = self_safety_need(world);
   const double ammo_need = resupply_need(world);
   double value = 0.0;
 
   if (point == point_name(points2027::kOwnBaseSupply)) {
-    value = ammo_need + 1.0 * hp_need;
+    value = ammo_need + safety_weight_ * safety_need;
     if (static_cast<double>(up.self_ammo) < config_.number("nav.low_ammo").value_or(5.0)) {
       value += 4.0 + kLowAmmoReturnPriorityBonus;
     }
@@ -412,9 +447,7 @@ double UtilityTaskPolicy::score_navigate(const WorldState& world, const Context&
   const bool enemy_half = point.rfind("enemy_", 0) == 0;
   if (enemy_half) {
     value -= 0.7 * context.own_risk;
-    if (up.self_hp < 100 || up.self_ammo < 40) {
-      value -= 0.35;
-    }
+    value -= safety_risk_weight_ * self_safety_danger(world);
   }
   value -= travel_cost(world, point);
   value += context.advantage * point_weight(point);
@@ -426,20 +459,22 @@ double UtilityTaskPolicy::score_heal(const WorldState& world, const Context& con
   const auto& up = world.upstream;
   const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
   const double hp_need = clamp01(1.0 - static_cast<double>(up.self_hp) / std::max(1, max_hp));
+  const double safety_need = self_safety_need(world);
   const double ammo_need = resupply_need(world);
 
   if (point == point_name(points2027::kOwnBaseSupply)) {
-    double value = 2.4 * hp_need + 0.4 * ammo_need + 0.2;
+    double value = 2.4 * safety_weight_ * safety_need + 0.4 * ammo_need + 0.2;
     // 极低血时先回基地；普通低血可以和前哨站增益点比较距离后再决定。
     value += 3.0 * clamp01((hp_need - 0.75) / 0.25);
     return value - travel_cost(world, point);
   }
   if (point == point_name(points2027::kOwnOutpostBuff)) {
-    return 2.0 * hp_need + 1.2 * context.own_hold + 0.4 * context.own_risk -
+    return 2.0 * safety_weight_ * safety_need + 1.2 * context.own_hold + 0.4 * context.own_risk -
            travel_cost(world, point);
   }
   if (point == point_name(points2027::kEnemyOutpostBuff)) {
-    return 1.6 * hp_need + 1.2 * context.enemy_hold + 0.2 * context.enemy_attack -
+    return 1.6 * safety_weight_ * safety_need + 1.2 * context.enemy_hold +
+           0.2 * context.enemy_attack -
            0.8 * context.own_risk - travel_cost(world, point);
   }
   return -1.0e6;
@@ -448,7 +483,6 @@ double UtilityTaskPolicy::score_heal(const WorldState& world, const Context& con
 double UtilityTaskPolicy::score_outpost(const WorldState& world, const Context& context, Side side,
                                         const TaskCall& /*call*/) const {
   const auto& up = world.upstream;
-  const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
   const int hp = outpost_hp(world, side);
   const auto control = outpost_control(world, side);
   const auto owner = outpost_owner(world, side);
@@ -494,9 +528,8 @@ double UtilityTaskPolicy::score_outpost(const WorldState& world, const Context& 
       value += 0.2;
     }
   }
-  if (up.self_hp < 100 || up.self_ammo < 30) {
-    value -= 0.5;
-  }
+  value -= strike_low_hp_penalty_ * self_safety_danger(world);
+  value -= strike_low_ammo_penalty_ * ammo_pressure(world);
   if (side == Side::kEnemy) {
     const int duration = static_cast<int>(config_.number("match.duration_s").value_or(420.0));
     const int elapsed = std::max(0, duration - up.game_time_remaining);
@@ -513,10 +546,6 @@ double UtilityTaskPolicy::score_outpost(const WorldState& world, const Context& 
       value += outpost_low_hp_bonus_ *
                clamp01((outpost_low_hp_ratio_ - hp_ratio) / outpost_low_hp_ratio_);
     }
-  }
-  // 低血时不再占住射击位（<200 已由 critical_hp 强制 Heal，这里覆盖 200–240）。
-  if (up.self_hp < max_hp * 0.6) {
-    value -= strike_low_hp_penalty_;
   }
   return value;
 }
@@ -566,6 +595,7 @@ double UtilityTaskPolicy::score_scan(const WorldState& world, const Context& con
       value += engaged_scan_bonus_;
     }
   }
+  value -= strike_low_hp_penalty_ * self_safety_danger(world);
   return value;
 }
 
@@ -605,7 +635,10 @@ void UtilityTaskPolicy::add_heal_candidates(const WorldState& world, const Conte
   const int retreat_hp = static_cast<int>(config_.number("nav.retreat_hp").value_or(100.0));
   const bool hp_not_full = world.upstream.self_hp < max_hp;
   // 回血只在低血阈值以下触发；300/400 这类轻伤不应打断占点/转场。
-  const bool need_heal = hp_not_full && world.upstream.self_hp <= retreat_hp;
+  // 或者血量安全度跌破 consider（受击密度高时即使血量还高也提前回血）。
+  const bool need_heal =
+      hp_not_full &&
+      (world.upstream.self_hp <= retreat_hp || self_safety(world) < safety_consider_);
   const bool low_ammo =
       static_cast<double>(world.upstream.self_ammo) < soft_low_ammo();
   const std::string base(point_name(points2027::kOwnBaseSupply));
@@ -632,9 +665,11 @@ void UtilityTaskPolicy::add_heal_candidates(const WorldState& world, const Conte
     out->push_back(Candidate{call, score, "heal " + base});
   }
 
-  // 前哨站只回血、不补弹；低弹时必须回基地，避免为了回血错过补弹。
+  // 前哨站增益点只回血、不补弹；但血量/安全度确实需要恢复时，只要增益点仍在
+  // 我方完全控制下，就允许它参与选择，即使弹药偏低也先回血、之后再回基地补弹。
+  // 低弹本身不会触发增益点回血（need_heal 只由血量/安全度决定）。
   // 高地范围点内按固定优先级选择：敌方前哨 buff > 己方前哨 buff > 基地。
-  if (need_heal && !low_ammo) {
+  if (need_heal) {
     const bool in_center = inside_area(world, point_name(points2027::kHighlandAreaCenter));
     const std::string enemy(point_name(points2027::kEnemyOutpostBuff));
     const bool enemy_area =
@@ -710,7 +745,9 @@ TaskPlan UtilityTaskPolicy::decide(const WorldState& world,
   std::vector<Candidate> list = candidates(world, context);
   const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
   const bool critical_hp =
-      world.upstream.self_hp > 0 && world.upstream.self_hp < max_hp * critical_hp_ratio_;
+      world.upstream.self_hp > 0 &&
+      (world.upstream.self_hp < max_hp * critical_hp_ratio_ ||
+       self_safety(world) < safety_critical_);
   const bool healing = active_task.has_value() && active_task->status == TaskStatus::kRunning &&
                        active_task->task == "Heal" && world.upstream.self_hp < max_hp;
   if (healing && active_task->call.has_value()) {

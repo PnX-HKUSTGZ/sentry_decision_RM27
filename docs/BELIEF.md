@@ -39,6 +39,7 @@ flowchart LR
 | 内容 | 文件 |
 | --- | --- |
 | `WorldState` / `UpstreamState` / `SelfState` / `NavState` / `EnemyState` / `AllyRobot` / `OutpostTrend` / `EngagementState` / `AdvantageState` | `src/sentry_decision_core/include/sentry_decision_core/world_state.hpp` |
+| `HpSafety` | `src/sentry_decision_core/include/sentry_decision_core/world_state.hpp` |
 | `GameStatus` / `EventCode` / `SentryInfo1/2/3` / `SentryStance` 与位段解码 | `src/sentry_decision_core/include/sentry_decision_core/referee_protocol.hpp` |
 | 消息定义（上行 / 下行） | `src/sentry_interfaces/msg/*.msg` |
 | 消息 -> `UpstreamState` 合并 | `src/sentry_decision_io/src/sentry_bridge.cpp` |
@@ -119,8 +120,9 @@ flowchart LR
 | `our_outpost_trend` / `enemy_outpost_trend` | `OutpostTrend` | `WorldModel` | 前哨站最近 1 s 血量差 + 最近 1.5 s 是否掉血；只供策略判断，不进入上行/下行协议 |
 | `engagement` | `EngagementState` | `WorldModel` | 交战态：自身掉血，或非 `Outpost` 任务下开火扣弹时记一次交战，`engaged` 持续 5 s；`last_target` / `last_shot` / `last_damage` 为最近一次事件时间。`firing_is_engagement` 由调用方（bridge）按当前是否在做 `Outpost` 任务传入 |
 | `advantage` | `AdvantageState` | `WorldModel` | 运行时优势度：`macro`（基地/前哨血量差与控制差）+ `micro`（自身掉血累计，含阵亡惩罚，随时间回升）+ `time_bonus`（开局优势，随时间衰减）；限幅后做一阶低通，`value` 为策略消费值，`macro` / `micro` / `time_bonus` 保留原始分量用于观测；`valid=false` 时策略退回只用宏观项 |
+| `hp_safety` | `HpSafety` | `WorldModel` | 自身血量安全度（`0..1`，越小越危险）：`macro = clamp01(hp/max_hp - ammo_weight * clamp01((ammo_ref - ammo) / ammo_ref) + advantage_weight * clamp(advantage.macro + advantage.time_bonus, -1, 1))`；优势度只取宏观项与时间补偿项（优势度自身的受击 `micro` 不并入，避免与这里的受击记忆重复）；`micro` 为非线性受击密度记忆（每次掉血按当前短时受击密度加权累加，不随时间恢复，仅在血量回满时清零）；`value` 为 `clamp01(macro - micro_weight * micro)` 经一阶低通后的结果；`valid=false` 时策略退回用血量比例 |
 
-> 后续新增的派生状态（如血量安全度 `HpSafety`）在实现后补入本表；字段的语义与策略用法见
+> 后续新增的派生状态在实现后补入本表；字段的语义与策略用法见
 > [strategy_2027/POLICY.md](strategy_2027/POLICY.md)。
 
 ## 5. SelfState 字段

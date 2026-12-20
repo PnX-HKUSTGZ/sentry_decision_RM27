@@ -90,15 +90,22 @@ SafetySupervisor → NavGoalTracker / ActionDispatcher → bridge → Arena exec
 - 策略用法：`our_outpost_trend.under_attack` 计入 `own_risk`，提高回防 / 己方高地权重；
   敌方趋势目前只记录、未参与打分；`hp_delta_1s` 目前只保留用于观测。
 
-### 3.4 血量安全度 `HpSafety`（规划中，未实现）
+### 3.4 血量安全度 `HpSafety`
 
-- 方向与优势度相反：**越小越危险**；计划由 `WorldModel` 维护并放入 `WorldState`（字段表届时补进 BELIEF）。
+- 维护者：`WorldModel::update_hp_safety`；结果在 `WorldState.hp_safety`（字段字典见 BELIEF §4.1）。
+- 方向与优势度相反：**越小越危险**。`value` 经一阶低通，`macro` / `micro` 保留原始分量用于观测。
 - 组成：
-  - `macro`：`hp / max_hp`，再减去弹量低于阈值时的线性惩罚；
-  - `micro`：非线性受击记忆——每次掉血按当前短时受击密度加权累加（同样掉血量时集中受击比分散受击更危险），
-    不做时间衰减，只在血量回满时清零；
-  - `raw = clamp(macro - micro_weight * micro)`，再经一阶低通滤波得到 `value`。
-- 策略用法（实现后）：回血/回城候选的生成与打分、占点驻留惩罚；姿态栏实现后可共用同一安全度。
+  - `macro`：`hp / max_hp`，减去弹量低于 `hp_safety.ammo_ref` 时的线性惩罚（`hp_safety.ammo_weight`），
+    再加上优势度的宏观项与时间补偿项（`hp_safety.advantage_weight`；不并入优势度自身的受击 `micro`，避免与下面
+    的受击记忆重复惩罚同一批伤害）。优势时安全度更高、更愿意留在敌方阵地，劣势时更保守；
+  - `micro`：非线性受击记忆——每次掉血按当前短时受击密度加权累加（`recent` 按 `burst_tau_s` 无条件指数衰减，
+    同一拍掉血越多放大越明显，放大系数 `burst_gain`）；`micro` 不随时间衰减，只在血量回满时清零，
+    阵亡 / 重生 / 部分回血都不清；
+  - `raw = clamp01(macro - micro_weight * micro)`，再按 `filter_tau_s` 一阶低通得到 `value`。
+- 策略用法：安全度低于 `utility.safety_consider` 时生成回血候选并开始扣占点分，低于 `utility.safety_critical` 时只保留
+  `Heal`；安全度缺口进入基地回血 / 回城分（`utility.safety_weight`），低安全度对敌方半场导航、`Outpost` 与 `Scan` 扣分
+  （`utility.safety_risk_weight`、`utility.strike_low_hp_penalty`）。`valid=false` 时策略退回用血量比例。
+- 参数：`config/policies/<POLICY>.yaml` 的 `hp_safety.*`、`utility.safety_*` 与 `utility.strike_low_hp_penalty`。
 
 ## 4. Policy（UtilityTaskPolicy）
 
@@ -110,7 +117,7 @@ SafetySupervisor → NavGoalTracker / ActionDispatcher → bridge → Arena exec
 2. 自身血量 ≤0 → 直接选 `Respawn`；
 3. 由 `WorldState` 构造 Context（前哨控制 / 归属 / 风险 / 攻击 / 优势度 / 交战 / 血量弹药）；
 4. 生成候选 `Heal` / `Navigate` / `Outpost` / `Scan`（见 4.2）；
-5. 特殊过滤：低血（`critical_hp_ratio`）或正在 `Heal` 时，若候选里有 `Heal` 则只保留 `Heal`；
+5. 特殊过滤：低血（`critical_hp_ratio` 或 `safety_critical`）或正在 `Heal` 时，若候选里有 `Heal` 则只保留 `Heal`；
    （注意：`Heal` 候选本身是否生成由 4.2 的条件决定，低血过滤不会凭空造出 `Heal`）
 6. 叠加续做 / 切换 / 上次任务修正（见 4.4）；
 7. 取最高分，写 `rationale`（top 3 候选及分数）。
@@ -119,8 +126,8 @@ SafetySupervisor → NavGoalTracker / ActionDispatcher → bridge → Arena exec
 
 | 候选 | 生成条件（均为过滤，不满足则不出现） |
 | --- | --- |
-| `Heal` @ 基地 | 基地点有效，且满足任一：血量未满且 ≤ `nav.retreat_hp`、弹药低于 `nav.ammo_soft_low`、基地有未领取免费批次、已在基地且未满血。已在基地且有恢复需求时额外加固定优先级加成 |
-| `Heal` @ 前哨增益点 | 仅低血（同上）且**非**低弹（弹药 ≥ `nav.ammo_soft_low`）；区域优先级：位于中央 / 敌方区域且敌方前哨归我方完全控制且存活 → `enemy_outpost_buff`，否则位于中央 / 己方区域且己方前哨完全控制且存活 → `own_outpost_buff`；另加固定区域优先加成 |
+| `Heal` @ 基地 | 基地点有效，且满足任一：血量未满且（血量 ≤ `nav.retreat_hp` 或 `hp_safety.value` < `utility.safety_consider`）、弹药低于 `nav.ammo_soft_low`、基地有未领取免费批次、已在基地且未满血。已在基地且有恢复需求时额外加固定优先级加成 |
+| `Heal` @ 前哨增益点 | 仅低血（同上）；不再因低弹被排除（可先回血、再回基地补弹）。区域优先级：位于中央 / 敌方区域且敌方前哨归我方完全控制且存活 → `enemy_outpost_buff`，否则位于中央 / 己方区域且己方前哨完全控制且存活 → `own_outpost_buff`；另加固定区域优先加成 |
 | `Navigate` | 对 8 个命名点逐个生成（基地补给、双方前哨 buff、双方前哨高地侧 / 对面 / 正面）；`own_base_supply` 在血量 ≤ `nav.retreat_hp` 时不生成（交给 `Heal`）；距目标点 ≤0.2 m 不生成该点；超时 `30 s` |
 | `Outpost` | 非交战、目标前哨归属敌方且血量 >0、自身在该侧任一打击点附近（`attack_radius`）；己方 / 敌方两侧各一候选 |
 | `Scan` | 始终生成（兜底） |
@@ -144,9 +151,10 @@ SafetySupervisor → NavGoalTracker / ActionDispatcher → bridge → Arena exec
   分数由剩余弹药压力（线性）和基地未领取免费批次加分组成（权重 `utility.supply_ammo_weight`、
   `utility.supply_batch_weight`，批次按上限封顶）；弹药低于 `nav.low_ammo` 时仍保留固定高额回城加成，
   即极低弹时压过其它候选。
-- **低血**：`nav.retreat_hp` 生成 `Heal` 候选；`utility.critical_hp_ratio` 作为“候选只剩 `Heal`”的过滤；
-  连续的血量需求进入 `Heal` / `Navigate` / `Outpost` / `Scan` 的分数。未来由 §3.4 的 `HpSafety` 统一承担“低血 + 被集火”的压力，
-  取代这些分散的硬编码阈值。
+- **低血与安全度**：`nav.retreat_hp` 与 `utility.safety_consider` 共同决定 `Heal` 候选是否生成；
+  `utility.critical_hp_ratio` 与 `utility.safety_critical` 作为“候选只剩 `Heal`”的过滤。
+  安全度缺口进入基地 `Heal` / `Navigate` 分数，低安全度按比例扣减敌方半场导航、`Outpost` 与 `Scan` 的分数；
+  原先散落在这些函数里的固定低血 / 低弹阈值已由 §3.4 的连续安全度与 `strike_low_ammo_penalty` 取代。
 
 ### 4.4 续做与迟滞
 

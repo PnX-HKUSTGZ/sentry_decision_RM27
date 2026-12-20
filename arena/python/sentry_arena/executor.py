@@ -228,7 +228,37 @@ class Executor:
             return {"move": [0.0, 0.9 * shove_dir], "power": power}
         return {"move": [0.9 * push_dir, 0.0], "power": power}
 
-    def _pinned_escape(self, sentry: dict[str, Any], now: float,
+    def _escape_clear(self, obs: dict[str, Any], x: float, y: float, dx: float, dy: float,
+                      distance: float = 1.1) -> bool:
+        """Return whether a short escape leg stays clear of arena obstacles."""
+        arena = obs.get("arena") or {}
+        obstacles = arena.get("obstacles") or []
+        width = float(arena.get("width", 28.0))
+        height = float(arena.get("height", 15.0))
+        radius = 0.36
+        overlapping = set()
+        for index, obstacle in enumerate(obstacles):
+            ox, oy = float(obstacle.get("x", 0.0)), float(obstacle.get("y", 0.0))
+            ow, oh = float(obstacle.get("w", 0.0)), float(obstacle.get("h", 0.0))
+            if (ox - radius <= x <= ox + ow + radius
+                    and oy - radius <= y <= oy + oh + radius):
+                overlapping.add(index)
+        for step in range(1, 9):
+            t = distance * step / 8.0
+            px, py = x + dx * t, y + dy * t
+            if not (radius <= px <= width - radius and radius <= py <= height - radius):
+                return False
+            for index, obstacle in enumerate(obstacles):
+                if index in overlapping:
+                    continue
+                ox, oy = float(obstacle.get("x", 0.0)), float(obstacle.get("y", 0.0))
+                ow, oh = float(obstacle.get("w", 0.0)), float(obstacle.get("h", 0.0))
+                if (ox - radius <= px <= ox + ow + radius
+                        and oy - radius <= py <= oy + oh + radius):
+                    return False
+        return True
+
+    def _pinned_escape(self, sentry: dict[str, Any], obs: dict[str, Any], now: float,
                        goal: tuple[float, float]) -> dict[str, Any] | None:
         """Drive a perpendicular escape when the router makes no progress."""
         if self.progress_anchor is None:
@@ -242,10 +272,23 @@ class Executor:
         if now - at <= 3.0:
             return None
         if now >= self.drive_escape_until:
-            angle = math.atan2(goal[1] - sentry["y"],
-                               goal[0] - sentry["x"]) + self.drive_escape_sign * math.pi / 2
-            self.drive_escape_sign *= -1.0
-            self.drive_escape_move = (math.cos(angle), math.sin(angle))
+            base = math.atan2(goal[1] - sentry["y"], goal[0] - sentry["x"])
+            choices = [base + self.drive_escape_sign * math.pi / 2,
+                       base - self.drive_escape_sign * math.pi / 2]
+            chosen = choices[0]
+            if obs.get("arena"):
+                clear = [angle for angle in choices
+                         if self._escape_clear(obs, sentry["x"], sentry["y"],
+                                               math.cos(angle), math.sin(angle))]
+                if len(clear) == 1:
+                    chosen = clear[0]
+                elif clear:
+                    self.drive_escape_sign *= -1.0
+                else:
+                    self.drive_escape_sign *= -1.0
+            else:
+                self.drive_escape_sign *= -1.0
+            self.drive_escape_move = (math.cos(chosen), math.sin(chosen))
             self.drive_escape_until = now + 1.2
         return {"move": [self.drive_escape_move[0] * self.speed,
                          self.drive_escape_move[1] * self.speed],
@@ -335,7 +378,7 @@ class Executor:
         # 直到真正走开。否则哨兵会在补给区边沿卡住数百秒。
         if self.drive_fn is not None and math.hypot(
                 moving_goal[0] - sentry["x"], moving_goal[1] - sentry["y"]) > 1.0:
-            escape = self._pinned_escape(sentry, now, moving_goal)
+            escape = self._pinned_escape(sentry, obs, now, moving_goal)
             if escape is not None:
                 return escape, False, False
 
@@ -351,16 +394,25 @@ class Executor:
             route = self.tunnel._route()
             if self.tunnel.active and self.tunnel.index == 0 and route:
                 wx, wy, _ = route[0]
-                if math.hypot(wx - sentry["x"], wy - sentry["y"]) > 0.9                         and self.drive_fn is not None:
-                    fields = self.drive_fn(sentry, (wx, wy), obs, self.stuck_memory,
-                                           tolerance=0.20)
-                    move = fields.get("move", (0.0, 0.0))
-                    action: dict[str, Any] = {"move": [move[0] * self.speed,
-                                                       move[1] * self.speed]}
-                    for key in ("heading", "power"):
-                        if key in fields:
-                            action[key] = fields[key]
-                    return action, False, False
+                if math.hypot(wx - sentry["x"], wy - sentry["y"]) > 0.9:
+                    arena = obs.get("arena")
+                    if arena:
+                        move = self.sdk.navigate(sentry, (wx, wy), arena)
+                        action: dict[str, Any] = {"move": [move[0] * self.speed,
+                                                           move[1] * self.speed]}
+                        heading = getattr(move, "heading", None)
+                        if heading is not None:
+                            action["heading"] = heading
+                        return action, False, False
+                    if self.drive_fn is not None:
+                        fields = self.drive_fn(sentry, (wx, wy), obs, self.stuck_memory,
+                                               tolerance=0.20)
+                        move = fields.get("move", (0.0, 0.0))
+                        action = {"move": [move[0] * self.speed, move[1] * self.speed]}
+                        for key in ("heading", "power"):
+                            if key in fields:
+                                action[key] = fields[key]
+                        return action, False, False
             return tunnel_action, False, False
 
         distance = math.hypot(moving_goal[0] - sentry["x"], moving_goal[1] - sentry["y"])
@@ -432,8 +484,15 @@ class Executor:
 
     def _target(self, sentry: dict[str, Any], obs: dict[str, Any], decision: dict[str, Any]) -> dict[str, Any] | None:
         if decision.get("task_state") == 3:
-            enemy = "blue" if obs["team"] == "red" else "red"
-            outpost = obs["outposts"][enemy]
+            # Outpost 的 own/enemy 目标由核心 metrics 透传；旧协议没有该字段时
+            # 仍按「进攻敌方前哨」处理。
+            metrics = ((decision.get("task") or {}).get("metrics") or {})
+            own_side = metrics.get("outpost_side") == 0.0
+            if own_side:
+                target_team = obs["team"]
+            else:
+                target_team = "blue" if obs["team"] == "red" else "red"
+            outpost = obs["outposts"][target_team]
             if outpost["hp"] > 0 and outpost.get("armor_open"):
                 return dict(outpost, kind="outpost")
         nearest = self.sdk.nearest_enemy(sentry, obs)

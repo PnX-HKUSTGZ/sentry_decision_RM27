@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- 自身血量安全度 `HpSafety`（`WorldModel` → `WorldState.hp_safety`）：宏观项为血量比例减去低弹惩罚，再加入优势度的宏观 / 时间补偿项（优势时更敢打、劣势时更保守；不重复计入优势度自身的受击 micro），微观项为非线性受击密度记忆（集中受击比分散受击更危险，只在血量回满时清零），再经一阶低通。Utility policy 用它生成 / 加权回血候选（`utility.safety_consider` / `safety_critical` / `safety_weight`），并按低安全度扣减敌方半场导航、`Outpost` 与 `Scan` 分数（`utility.safety_risk_weight` / `strike_low_hp_penalty`）；低弹占点惩罚改为连续的 `utility.strike_low_ammo_penalty`。参数见 `config/policies/rmuc27_utility.yaml` 的 `hp_safety.*` 与 `utility.*`。
+
 ### Changed
 
 - 低弹回城改为两档软打分：`nav.low_ammo` 50 → 5（低于它才强制回城），新增 `nav.ammo_soft_low`（50 发）与 `utility.supply_ammo_weight`（12）、`utility.supply_batch_weight`（1.5）。弹药低于软阈值时回基地候选按剩余弹药压力（50 发给 0 分、0 发给满分）和基地未领取的免费批次（最多计 4 批）加分，不再一到 50 发就一刀切回城。
@@ -16,6 +20,9 @@
 
 ### Fixed
 
+- 隧道第一段不再退回基线 `drive`（它会钻公路起伏带）：有 Arena 图时改用 `sdk.navigate`；被障碍压住时的侧向脱离也只选无碰撞的一侧，避免在路沿/护栏角上来回顶。
+- `Outpost` 的己方/敌方目标侧通过 task metrics 透传到 Arena 执行端；此前执行端始终瞄准敌方前哨，己方前哨被夺后 `Outpost own` 只能空站无法回击。
+- 回撤/复活回血时，低弹不再无条件排除前哨增益点：只要增益点仍归我方完全控制，血量/安全度需要恢复就会生成候选，可先在前哨回血，之后低弹再回基地补给。
 - 公路起伏带（`{team}_road_bumps`）是死胡同：基线 drive 把哨兵带进去后，车体卡在减速带凹槽里，满功率 3 s 只移动 4 mm、横向脱离只能沿槽来回，哨兵 170 s 无法脱身直至阵亡。哨兵导航改用 Arena 自带 waypoint 图（`_square_to_bumps` 会先转正车头再爬减速带），并保留“向路沿短推 + 朝己方基地方向爬坡”的自复位兜底。control / step5 / claude 三局由 1 胜 2 负变为 3 胜。
 - 复活保护期（`invulnerable`）不再使用防御姿态：期间受伤为 0，防御只会白扣功率与冷却；桥按 `Outpost` / `Scan` 返回 `attack`、其余返回 `move`，executor 再兜一次。
 - 补给区出库时直线会蹭到 `red_kerb_2` 的拐角，baseline drive 只做 ±0.35 的 y 振荡、不产生净位移，哨兵会卡数百秒。新增南侧出库 staging（`(2.55, 10.15)`）与位移看门狗（3 s 位移 <0.35 m 时向目标两侧交替脱离）；`claude_hold` seed1 从 344 s 卡死降为 0，控制度 69 → 641。

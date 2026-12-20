@@ -9,6 +9,16 @@ self:
 match:
   duration_s: 420
 
+# 自身血量安全度（WorldModel 维护，0..1，越小越危险）。
+hp_safety:
+  ammo_ref: 100
+  ammo_weight: 0.35
+  burst_tau_s: 1.0
+  burst_gain: 8.0
+  micro_weight: 0.5
+  filter_tau_s: 0.75
+  advantage_weight: 0.4
+
 nav:
   retreat_hp: 100              # 低于该血量 -> 回补给区
   recovery_hp: 400             # 撤退退出阈值
@@ -28,6 +38,11 @@ utility:
   last_call_bonus: 0.15
   supply_ammo_weight: 12.0
   supply_batch_weight: 1.5
+  safety_consider: 0.4
+  safety_critical: 0.3
+  safety_weight: 1.0
+  safety_risk_weight: 0.7
+  strike_low_ammo_penalty: 1.0
 
 # 独立 Resource 辅助栏：不占主任务，不写 TaskState。
 resource:

@@ -9,6 +9,21 @@ self:
 match:
   duration_s: 420
 
+# 自身血量安全度（WorldModel 维护，0..1，越小越危险）：
+# macro = hp/max_hp - ammo_weight * clamp01((ammo_ref - ammo) / ammo_ref)；
+# 每次掉血按当前短时受击密度加权累加到 micro（不随时间恢复，血量回满才清零）；
+# value 为 clamp01(macro - micro_weight * micro) 经一阶低通。
+hp_safety:
+  ammo_ref: 100
+  ammo_weight: 0.35
+  burst_tau_s: 1.0
+  burst_gain: 8.0
+  micro_weight: 0.5
+  filter_tau_s: 0.75
+  # 优势度（宏观项 + 时间补偿项，不含自身受击 micro）并入安全度：
+  # 优势时更愿意留在敌方高地，劣势时更保守。
+  advantage_weight: 0.4
+
 nav:
   retreat_hp: 100
   recovery_hp: 400
@@ -52,10 +67,18 @@ utility:
   gain_hold_bonus: 2.0
   engaged_scan_bonus: 2.5
   strike_low_hp_penalty: 1.5
+  strike_low_ammo_penalty: 1.0
   # 低弹回城软打分：弹药压力（0..1，50 发为 0、0 发为 1）乘该权重，
   # 加上每批未领取的基地免费发弹（最多 4 批）的加分。
   supply_ammo_weight: 12.0
   supply_batch_weight: 1.5
+  # 低血安全度：低于 safety_consider 生成回血候选并开始扣占点分；
+  # 低于 safety_critical 只保留 Heal 候选。safety_weight 作用于回血/回城分，
+  # safety_risk_weight / strike_low_hp_penalty 作用于敌方半场导航与占点任务。
+  safety_consider: 0.4
+  safety_critical: 0.3
+  safety_weight: 1.0
+  safety_risk_weight: 0.7
   # 点位战略权重：own 半场为负，enemy 半场为正，乘以 advantage。
   point_weight:
     own_base_supply: -0.1

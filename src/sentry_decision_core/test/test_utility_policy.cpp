@@ -288,12 +288,12 @@ void test_area_priority_overrides_active_base_heal() {
   CHECK(target_of(plan) == "own_outpost_buff");
 }
 
-void test_enemy_area_has_priority_over_own_outpost() {
+void test_enemy_area_has_priority_over_own_outpost_even_with_low_ammo() {
   const PolicyConfig config = make_config();
   UtilityTaskPolicy policy(config);
   WorldState world = make_world(-2.0, 2.0);  // 仅 highland_area_enemy
   world.upstream.self_hp = 100;
-  world.upstream.self_ammo = 200;
+  world.upstream.self_ammo = 40;
   world.upstream.enemy_outpost_hp = 500;
   world.upstream.enemy_outpost_control = OutpostControl::kOwnFull;
   world.upstream.enemy_outpost_owner = OutpostOwner::kOwn;
@@ -381,7 +381,7 @@ void test_light_damage_in_own_area_does_not_start_heal() {
   CHECK(plan.call->task != "Heal");
 }
 
-void test_low_hp_with_low_ammo_heals_at_base() {
+void test_low_hp_with_low_ammo_uses_available_own_buff() {
   const PolicyConfig config = make_config();
   UtilityTaskPolicy policy(config);
   WorldState world = make_world(2.0, 2.0);
@@ -391,7 +391,8 @@ void test_low_hp_with_low_ammo_heals_at_base() {
   const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
   CHECK(plan.call.has_value());
   CHECK(plan.call->task == "Heal");
-  CHECK(target_of(plan) == "own_base_supply");
+  // 低弹不再阻止先用仍归我方控制的前哨增益点回血。
+  CHECK(target_of(plan) == "own_outpost_buff");
 }
 
 void test_destroyed_own_buff_low_hp_heals_at_base() {
@@ -685,6 +686,101 @@ void test_hard_low_ammo_still_forces_return() {
   CHECK(plan.call.has_value());
   CHECK(target_of(plan) == "own_base_supply");
 }
+// 血量 180：高于 retreat_hp(100) 但低于 critical 比例 0.5；以前不会生成 Heal，
+// 现在由 HpSafety 触发回血候选并由临界过滤强制回血。
+void test_hp_between_retreat_and_critical_now_heals() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, -2.0);
+  world.upstream.game_time_remaining = 420;
+  world.upstream.self_hp = 180;
+  world.upstream.self_ammo = 200;
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Heal");
+  CHECK(target_of(plan) == "own_base_supply");
+}
+
+// 安全度跌破 safety_consider 会生成回血候选；在己方高地时优先吃己方前哨 buff。
+void test_low_safety_generates_area_heal_above_hp_threshold() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(2.0, 2.0);
+  world.upstream.game_time_remaining = 420;
+  world.upstream.self_hp = 300;
+  world.upstream.self_ammo = 200;
+
+  TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task != "Heal");
+
+  world.hp_safety.valid = true;
+  world.hp_safety.value = 0.45;
+  world.hp_safety.macro = 0.6;
+  world.hp_safety.micro = 0.15;
+  plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Heal");
+  CHECK(target_of(plan) == "own_outpost_buff");
+}
+
+// 集中受击把安全度压到 safety_critical 以下时，即使血量还高于 critical_hp 也强制回血。
+void test_focus_fire_critical_forces_heal_above_hp_gate() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, -2.0);
+  world.upstream.game_time_remaining = 420;
+  world.upstream.self_hp = 250;
+  world.upstream.self_ammo = 200;
+
+  TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task != "Heal");
+
+  world.hp_safety.valid = true;
+  world.hp_safety.value = 0.25;
+  world.hp_safety.macro = 0.6;
+  world.hp_safety.micro = 0.35;
+  plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Heal");
+  CHECK(target_of(plan) == "own_base_supply");
+}
+
+// 阵亡在仍归我方完全控制的敌方前哨站增益点：复活后应直接在该增益点回血。
+void test_respawn_uses_controlled_enemy_buff_when_available() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);  // 敌方高地增益点附近
+  world.upstream.self_hp = 40;
+  world.upstream.self_ammo = 242;
+  world.upstream.enemy_outpost_hp = 500;
+  world.upstream.enemy_outpost_control = OutpostControl::kOwnFull;
+  world.upstream.enemy_outpost_owner = OutpostOwner::kOwn;
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Heal");
+  CHECK(target_of(plan) == "enemy_outpost_buff");
+}
+
+// 复活时若前哨控制权已在读条期间丢失，增益点不可用，只能回基地。
+void test_respawn_falls_back_to_base_when_buff_lost() {
+  const PolicyConfig config = make_config();
+  UtilityTaskPolicy policy(config);
+  WorldState world = make_world(-2.0, 2.0);
+  world.upstream.self_hp = 40;
+  world.upstream.self_ammo = 242;
+  world.upstream.enemy_outpost_hp = 500;
+  world.upstream.enemy_outpost_control = OutpostControl::kNotOwned;
+  world.upstream.enemy_outpost_owner = OutpostOwner::kEnemy;
+
+  const TaskPlan plan = policy.decide(world, std::nullopt, HistoryView{});
+  CHECK(plan.call.has_value());
+  CHECK(plan.call->task == "Heal");
+  CHECK(target_of(plan) == "own_base_supply");
+}
 }  // namespace
 
 int main() {
@@ -701,9 +797,9 @@ int main() {
   test_low_hp_on_own_highland_heals_at_own_outpost_buff();
   test_own_area_without_center_heals_at_own_outpost_buff();
   test_light_damage_in_own_area_does_not_start_heal();
-  test_low_hp_with_low_ammo_heals_at_base();
+  test_low_hp_with_low_ammo_uses_available_own_buff();
   test_area_priority_overrides_active_base_heal();
-  test_enemy_area_has_priority_over_own_outpost();
+  test_enemy_area_has_priority_over_own_outpost_even_with_low_ammo();
   test_outside_highland_area_heals_at_base();
   test_destroyed_own_buff_low_hp_heals_at_base();
   test_full_own_outpost_under_attack_stays_buff();
@@ -729,6 +825,11 @@ int main() {
   test_unclaimed_free_batches_push_resupply_higher();
   test_hard_low_ammo_still_forces_return();
 
+  test_hp_between_retreat_and_critical_now_heals();
+  test_low_safety_generates_area_heal_above_hp_threshold();
+  test_focus_fire_critical_forces_heal_above_hp_gate();
+  test_respawn_uses_controlled_enemy_buff_when_available();
+  test_respawn_falls_back_to_base_when_buff_lost();
   if (g_failures == 0) {
     std::printf("all utility policy tests passed\n");
     return 0;

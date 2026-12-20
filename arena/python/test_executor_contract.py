@@ -132,6 +132,70 @@ class ExecutorContractTest(unittest.TestCase):
             move = action["move"]
         self.assertGreater(abs(move[0]), 0.3, move)
 
+    def test_pinned_escape_avoids_obstacle_on_one_side(self) -> None:
+        def drive(_sentry, _goal, _obs, _memory, tolerance=0.15):  # noqa: ANN001
+            return {"move": (0.35, 0.0)}
+
+        obs = _obs()
+        obs["arena"] = {
+            "width": 28.0,
+            "height": 15.0,
+            "obstacles": [{"x": 2.5, "y": 11.5, "w": 3.0, "h": 1.5}],
+        }
+        obs["robots"] = [{"slot": 7, "x": 3.11, "y": 10.95, "alive": True,
+                          "aim": 0.0, "pitch": 0.0}]
+        decision = {
+            "task_state": 1,
+            "nav_goal": {"x": 17.5, "y": 6.0},
+            "nav_action": "navigate",
+            "posture": "move",
+            "actions": [],
+        }
+        executor = Executor(_SDK(), drive_fn=drive)
+        move = (0.0, 0.0)
+        for step in range(40):
+            obs["time"] = 10.0 + step * 0.1
+            action, _ = executor.act(obs, decision)
+            move = action["move"]
+        # 北侧被障碍挡住，应改走南侧，而不是按原符号继续顶墙。
+        self.assertLess(move[0], -0.3, move)
+        self.assertLess(move[1], -0.1, move)
+
+    def test_tunnel_first_leg_uses_arena_router(self) -> None:
+        obs = _obs()
+        obs["arena"] = {"width": 28.0, "height": 15.0, "obstacles": []}
+        obs["robots"] = [{"slot": 7, "id": "red-7", "x": 7.9, "y": 14.3,
+                          "alive": True, "aim": 0.0, "pitch": 0.0}]
+        obs["outposts"] = {"blue": {"hp": 1000, "x": 17.5, "y": 6.0}}
+        decision = {
+            "task_state": 5,
+            "nav_goal": {"x": 11.461, "y": 11.334},
+            "nav_action": "navigate",
+            "posture": "move",
+            "actions": [],
+        }
+        executor = Executor(_SDK(), drive_fn=lambda *_args, **_kwargs: {"move": (-1.0, 0.0)})
+        action, _ = executor.act(obs, decision)
+        # 第一段应交给 Arena waypoint 图（朝 (8.90, 11.35)），不能退回会钻起伏带的基线 drive。
+        self.assertGreater(action["move"][0], 0.1, action)
+        self.assertLess(action["move"][1], -0.8, action)
+
+    def test_outpost_target_side_comes_from_task_metrics(self) -> None:
+        executor = Executor(_SDK())
+        obs = _obs()
+        obs["outposts"] = {
+            "red": {"hp": 300, "armor_open": True, "x": 9.0, "y": 7.0},
+            "blue": {"hp": 500, "armor_open": True, "x": 17.0, "y": 6.0},
+        }
+        sentry = {"slot": 7}
+        own = {"task_state": 3, "task": {"id": "Outpost",
+                                         "metrics": {"outpost_side": 0.0}}}
+        enemy = {"task_state": 3, "task": {"id": "Outpost",
+                                            "metrics": {"outpost_side": 1.0}}}
+        legacy = {"task_state": 3, "task": {"id": "Outpost"}}
+        self.assertEqual(executor._target(sentry, obs, own)["x"], 9.0)
+        self.assertEqual(executor._target(sentry, obs, enemy)["x"], 17.0)
+        self.assertEqual(executor._target(sentry, obs, legacy)["x"], 17.0)
     def test_road_bumps_recovery_shoves_then_pushes(self) -> None:
         obs = _obs()
         obs["arena"] = {"terrain": [{"id": "red_road_bumps", "kind": "bumps",

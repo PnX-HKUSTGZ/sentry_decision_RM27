@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <cmath>
 
 #include "sentry_decision_core/world_model.hpp"
 
@@ -361,6 +362,186 @@ void test_advantage_micro_time_and_filter() {
   CHECK(late.advantage.time_bonus == 0.0);
 }
 
+WorldModel make_safety_model(FakeUpstream* upstream, FakeOdometry* odometry,
+                            FakeNavigation* navigation, const HpSafetyConfig& safety,
+                            AdvantageConfig advantage = {}) {
+  const TimePoint t0{};
+  upstream->state.stamp = t0;
+  upstream->state.valid = true;
+  upstream->state.game_status = GameStatus::kRunning;
+  upstream->state.self_hp = 400;
+  upstream->state.self_ammo = 200;
+  odometry->state.stamp = t0;
+  odometry->state.valid = true;
+  navigation->state.stamp = t0;
+  navigation->state.valid = true;
+  return WorldModel(*upstream, *odometry, *navigation,
+                    WorldTimeouts{Duration{10000}, Duration{10000}, Duration{10000}},
+                    advantage, safety);
+}
+
+// 宏观项：满血时按弹药线性扣分；filter_tau=0 时 value 直接等于 raw。
+void test_hp_safety_macro_ammo_penalty() {
+  const TimePoint t0{};
+  FakeUpstream upstream;
+  FakeOdometry odometry;
+  FakeNavigation navigation;
+  HpSafetyConfig safety;
+  safety.ammo_ref = 100.0;
+  safety.ammo_weight = 0.5;
+  safety.filter_tau_s = 0.0;
+  safety.advantage_weight = 0.0;
+  WorldModel model = make_safety_model(&upstream, &odometry, &navigation, safety);
+
+  const WorldState full = model.snapshot(t0);
+  CHECK(full.hp_safety.valid);
+  CHECK(std::fabs(full.hp_safety.macro - 1.0) < 1e-9);
+  CHECK(std::fabs(full.hp_safety.micro) < 1e-9);
+  CHECK(std::fabs(full.hp_safety.value - 1.0) < 1e-9);
+
+  upstream.state.stamp = t0 + Duration{100};
+  upstream.state.self_ammo = 50;
+  const WorldState half_ammo = model.snapshot(t0 + Duration{100});
+  CHECK(std::fabs(half_ammo.hp_safety.macro - 0.75) < 1e-9);
+  CHECK(std::fabs(half_ammo.hp_safety.value - 0.75) < 1e-9);
+
+  upstream.state.stamp = t0 + Duration{200};
+  upstream.state.self_ammo = 0;
+  const WorldState empty_ammo = model.snapshot(t0 + Duration{200});
+  CHECK(std::fabs(empty_ammo.hp_safety.macro - 0.5) < 1e-9);
+}
+
+// 同样 100 点伤害：短时间集中受击的安全度明显低于长时间分散受击。
+void test_hp_safety_burst_lower_than_spread() {
+  const TimePoint t0{};
+  HpSafetyConfig safety;
+  safety.burst_tau_s = 1.0;
+  safety.burst_gain = 8.0;
+  safety.micro_weight = 1.0;
+  safety.filter_tau_s = 0.0;
+  safety.advantage_weight = 0.0;
+
+  FakeUpstream burst_upstream;
+  FakeOdometry burst_odometry;
+  FakeNavigation burst_navigation;
+  WorldModel burst_model =
+      make_safety_model(&burst_upstream, &burst_odometry, &burst_navigation, safety);
+  burst_model.snapshot(t0);
+  for (int i = 1; i <= 10; ++i) {
+    const TimePoint t = t0 + Duration{i * 100};
+    burst_upstream.state.stamp = t;
+    burst_upstream.state.self_hp = 400 - i * 10;
+    burst_model.snapshot(t);
+  }
+  burst_upstream.state.stamp = t0 + Duration{1000};
+  const WorldState burst = burst_model.snapshot(t0 + Duration{1000});
+
+  FakeUpstream spread_upstream;
+  FakeOdometry spread_odometry;
+  FakeNavigation spread_navigation;
+  WorldModel spread_model =
+      make_safety_model(&spread_upstream, &spread_odometry, &spread_navigation, safety);
+  spread_model.snapshot(t0);
+  for (int i = 1; i <= 10; ++i) {
+    const TimePoint t = t0 + Duration{i * 1000};
+    spread_upstream.state.stamp = t;
+    spread_upstream.state.self_hp = 400 - i * 10;
+    spread_model.snapshot(t);
+  }
+  spread_upstream.state.stamp = t0 + Duration{10000};
+  const WorldState spread = spread_model.snapshot(t0 + Duration{10000});
+
+  CHECK(burst.hp_safety.micro > spread.hp_safety.micro);
+  CHECK(burst.hp_safety.value < spread.hp_safety.value);
+  CHECK(std::fabs(burst.hp_safety.macro - spread.hp_safety.macro) < 1e-9);
+}
+
+// 微观项只在血量回满时清零：阵亡、重生、部分回血都不清。
+void test_hp_safety_micro_only_clears_at_full_hp() {
+  const TimePoint t0{};
+  FakeUpstream upstream;
+  FakeOdometry odometry;
+  FakeNavigation navigation;
+  HpSafetyConfig safety;
+  safety.filter_tau_s = 0.0;
+  WorldModel model = make_safety_model(&upstream, &odometry, &navigation, safety);
+  model.snapshot(t0);
+
+  upstream.state.stamp = t0 + Duration{100};
+  upstream.state.self_hp = 380;
+  const WorldState hit = model.snapshot(t0 + Duration{100});
+  CHECK(hit.hp_safety.micro > 0.0);
+
+  upstream.state.stamp = t0 + Duration{200};
+  upstream.state.self_hp = 0;
+  const WorldState dead = model.snapshot(t0 + Duration{200});
+  CHECK(dead.hp_safety.micro > hit.hp_safety.micro);
+
+  upstream.state.stamp = t0 + Duration{300};
+  upstream.state.self_hp = 40;
+  const WorldState revived = model.snapshot(t0 + Duration{300});
+  CHECK(std::fabs(revived.hp_safety.micro - dead.hp_safety.micro) < 1e-9);
+
+  upstream.state.stamp = t0 + Duration{400};
+  upstream.state.self_hp = 400;
+  const WorldState full = model.snapshot(t0 + Duration{400});
+  CHECK(std::fabs(full.hp_safety.micro) < 1e-9);
+  CHECK(std::fabs(full.hp_safety.value - 1.0) < 1e-9);
+}
+
+void test_hp_safety_resets_outside_match() {
+  const TimePoint t0{};
+  FakeUpstream upstream;
+  FakeOdometry odometry;
+  FakeNavigation navigation;
+  WorldModel model = make_safety_model(&upstream, &odometry, &navigation, HpSafetyConfig{});
+  upstream.state.self_hp = 380;
+  const WorldState hit = model.snapshot(t0);
+  CHECK(hit.hp_safety.valid);
+
+  upstream.state.stamp = t0 + Duration{100};
+  upstream.state.game_status = GameStatus::kPreparation;
+  const WorldState reset = model.snapshot(t0 + Duration{100});
+  CHECK(!reset.hp_safety.valid);
+  CHECK(std::fabs(reset.hp_safety.value) < 1e-9);
+}
+
+
+// 优势度（宏观 + 时间补偿）抬高安全度；自身受击 micro 不重复计入。
+void test_hp_safety_advantage_raises_safety() {
+  const TimePoint t0{};
+  AdvantageConfig neutral;
+  neutral.prior = 0.0;
+  neutral.base_weight = 0.0;
+  neutral.outpost_weight = 0.0;
+  neutral.control_weight = 0.0;
+  neutral.time_bonus_initial = 0.0;
+  AdvantageConfig ahead = neutral;
+  ahead.prior = 0.5;
+  HpSafetyConfig safety;
+  safety.ammo_weight = 0.0;
+  safety.advantage_weight = 0.3;
+  safety.filter_tau_s = 0.0;
+
+  FakeUpstream even_upstream;
+  FakeOdometry even_odometry;
+  FakeNavigation even_navigation;
+  WorldModel even_model =
+      make_safety_model(&even_upstream, &even_odometry, &even_navigation, safety, neutral);
+  even_upstream.state.self_hp = 200;
+  const WorldState even = even_model.snapshot(t0);
+  CHECK(std::fabs(even.hp_safety.macro - 0.5) < 1e-9);
+
+  FakeUpstream ahead_upstream;
+  FakeOdometry ahead_odometry;
+  FakeNavigation ahead_navigation;
+  WorldModel ahead_model =
+      make_safety_model(&ahead_upstream, &ahead_odometry, &ahead_navigation, safety, ahead);
+  ahead_upstream.state.self_hp = 200;
+  const WorldState leading = ahead_model.snapshot(t0);
+  CHECK(std::fabs(leading.hp_safety.macro - 0.65) < 1e-9);
+  CHECK(leading.hp_safety.value > even.hp_safety.value);
+}
 }  // namespace
 
 int main() {
@@ -375,6 +556,11 @@ int main() {
   test_navigation_sink();
   test_engagement_ignores_outpost_fire();
   test_advantage_micro_time_and_filter();
+  test_hp_safety_macro_ammo_penalty();
+  test_hp_safety_burst_lower_than_spread();
+  test_hp_safety_micro_only_clears_at_full_hp();
+  test_hp_safety_resets_outside_match();
+  test_hp_safety_advantage_raises_safety();
   if (g_failures == 0) {
     std::printf("all core world_model tests passed\n");
     return 0;
