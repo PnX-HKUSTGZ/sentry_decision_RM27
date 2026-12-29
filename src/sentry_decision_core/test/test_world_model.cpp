@@ -1,5 +1,5 @@
-#include <cstdio>
 #include <cmath>
+#include <cstdio>
 
 #include "sentry_decision_core/world_model.hpp"
 
@@ -363,8 +363,8 @@ void test_advantage_micro_time_and_filter() {
 }
 
 WorldModel make_safety_model(FakeUpstream* upstream, FakeOdometry* odometry,
-                            FakeNavigation* navigation, const HpSafetyConfig& safety,
-                            AdvantageConfig advantage = {}) {
+                             FakeNavigation* navigation, const HpSafetyConfig& safety,
+                             AdvantageConfig advantage = {}) {
   const TimePoint t0{};
   upstream->state.stamp = t0;
   upstream->state.valid = true;
@@ -376,8 +376,8 @@ WorldModel make_safety_model(FakeUpstream* upstream, FakeOdometry* odometry,
   navigation->state.stamp = t0;
   navigation->state.valid = true;
   return WorldModel(*upstream, *odometry, *navigation,
-                    WorldTimeouts{Duration{10000}, Duration{10000}, Duration{10000}},
-                    advantage, safety);
+                    WorldTimeouts{Duration{10000}, Duration{10000}, Duration{10000}}, advantage,
+                    safety);
 }
 
 // 宏观项：满血时按弹药线性扣分；filter_tau=0 时 value 直接等于 raw。
@@ -505,7 +505,6 @@ void test_hp_safety_resets_outside_match() {
   CHECK(!reset.hp_safety.valid);
   CHECK(std::fabs(reset.hp_safety.value) < 1e-9);
 }
-
 
 // 优势度（宏观 + 时间补偿）抬高安全度；自身受击 micro 不重复计入。
 void test_hp_safety_advantage_raises_safety() {

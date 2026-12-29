@@ -53,8 +53,7 @@ struct HpSafetyConfig {
 class WorldModel {
  public:
   WorldModel(UpstreamSource& upstream, OdometrySource& odometry, NavigationSink& navigation,
-             WorldTimeouts timeouts, AdvantageConfig advantage = {},
-             HpSafetyConfig hp_safety = {});
+             WorldTimeouts timeouts, AdvantageConfig advantage = {}, HpSafetyConfig hp_safety = {});
 
   // firing_is_engagement=false 时，弹药减少不视为交战（例如 Outpost 任务正在拆前哨）。
   WorldState snapshot(TimePoint now, bool firing_is_engagement = true);
