@@ -20,8 +20,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("replays", nargs="+", type=Path)
     parser.add_argument("--data-dir", type=Path, default=REPO / "arena/records/gui-data")
-    parser.add_argument("--red", default="sentry-utility-gui")
-    parser.add_argument("--red-display", default="【我们的哨兵】C++ 策略")
+    parser.add_argument("--red", default="uc1_2027")
+    parser.add_argument("--red-display", default="UC-1 · 哨兵决策 2027")
     parser.add_argument("--move", action="store_true", help="移动而不是复制回放文件，省磁盘")
     args = parser.parse_args()
 

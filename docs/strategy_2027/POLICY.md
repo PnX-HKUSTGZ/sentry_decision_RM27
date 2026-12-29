@@ -1,5 +1,6 @@
 # 2027 策略现状（Policy）
 
+> 当前模型：**UC-1 · 哨兵决策 2027**（Arena 本地策略库 key `uc1_2027`）。
 > 定位：记录 RMUC 2027 哨兵策略**当前**的任务栏组织、额外机制与主策略打分结构。
 > 字段契约见 [../BELIEF.md](../BELIEF.md)，Task 定义见 [TASK_CATALOG.md](TASK_CATALOG.md)，
 > 分层 / 协议 / 仲裁见 [STRATEGY_LAYER.md](STRATEGY_LAYER.md)，点位见 [POINTS_2027.md](POINTS_2027.md)。
@@ -50,7 +51,9 @@ SafetySupervisor → NavGoalTracker / ActionDispatcher → bridge → Arena exec
 - 兑换点：`own_base_supply`、`own_outpost_buff`、`enemy_outpost_buff`（后两者要求己方完全控制且前哨存活）。
 - 触发：在兑换点驻留达到 `resource.dwell_s`、`self_ammo <= resource.low_ammo`、且不处于重试冷却；
   基地还有未领取的免费批次时先让主栏 `Heal` 领免费弹，辅助栏不重复花金币。
-- 额度：`min(resource.batch, 剩余队上限 - 已兑换, coins - resource.reserve_coins)`，按最小兑换单位取整；
+  前哨增益点不设“免费批次多就不买”的额外硬门槛；是否去基地领免费弹由主策略的补给打分决定。
+- 额度：`min(resource.batch, resource.match_cap - 已兑换, 1000 - 已兑换, coins - resource.reserve_coins)`，
+  按最小兑换单位取整；`resource.match_cap`（默认 300）限制哨兵整场本地兑弹，免费领取不计入该额度。
   发送后 `ResourceTask` 只等 5 s 到账确认，不重发。
 - 与主栏关系：不改主栏 `task_state` / `nav_goal`；bridge 仅当主栏本拍没有 action 时才下发辅助栏动作。
 
@@ -102,8 +105,11 @@ SafetySupervisor → NavGoalTracker / ActionDispatcher → bridge → Arena exec
     同一拍掉血越多放大越明显，放大系数 `burst_gain`）；`micro` 不随时间衰减，只在血量回满时清零，
     阵亡 / 重生 / 部分回血都不清；
   - `raw = clamp01(macro - micro_weight * micro)`，再按 `filter_tau_s` 一阶低通得到 `value`。
-- 策略用法：安全度低于 `utility.safety_consider` 时生成回血候选并开始扣占点分，低于 `utility.safety_critical` 时只保留
-  `Heal`；安全度缺口进入基地回血 / 回城分（`utility.safety_weight`），低安全度对敌方半场导航、`Outpost` 与 `Scan` 扣分
+- 策略用法：`need_heal` = 血量未满且（血量 ≤ `nav.retreat_hp` 或安全度低于 `utility.safety_consider`），
+  满足时生成回血候选并开始扣占点分；安全度低于 `utility.safety_critical` 时只保留 `Heal`。
+  低弹/免费批次在敌方半场不再单独触发回基地；己方半场低弹仍会生成回基地补给候选（见 §4.3）。
+  `need_heal` 成立后，补给偏好才参与基地 / 前哨增益点的目的地打分。安全度缺口进入基地回血 / 回城分
+  （`utility.safety_weight`），低安全度对敌方半场导航、`Outpost` 与 `Scan` 扣分
   （`utility.safety_risk_weight`、`utility.strike_low_hp_penalty`）。`valid=false` 时策略退回用血量比例。
 - 参数：`config/policies/<POLICY>.yaml` 的 `hp_safety.*`、`utility.safety_*` 与 `utility.strike_low_hp_penalty`。
 
@@ -126,9 +132,9 @@ SafetySupervisor → NavGoalTracker / ActionDispatcher → bridge → Arena exec
 
 | 候选 | 生成条件（均为过滤，不满足则不出现） |
 | --- | --- |
-| `Heal` @ 基地 | 基地点有效，且满足任一：血量未满且（血量 ≤ `nav.retreat_hp` 或 `hp_safety.value` < `utility.safety_consider`）、弹药低于 `nav.ammo_soft_low`、基地有未领取免费批次、已在基地且未满血。已在基地且有恢复需求时额外加固定优先级加成 |
-| `Heal` @ 前哨增益点 | 仅低血（同上）；不再因低弹被排除（可先回血、再回基地补弹）。区域优先级：位于中央 / 敌方区域且敌方前哨归我方完全控制且存活 → `enemy_outpost_buff`，否则位于中央 / 己方区域且己方前哨完全控制且存活 → `own_outpost_buff`；另加固定区域优先加成 |
-| `Navigate` | 对 8 个命名点逐个生成（基地补给、双方前哨 buff、双方前哨高地侧 / 对面 / 正面）；`own_base_supply` 在血量 ≤ `nav.retreat_hp` 时不生成（交给 `Heal`）；距目标点 ≤0.2 m 不生成该点；超时 `30 s` |
+| `Heal` @ 基地 | 基地点有效，且满足任一：`need_heal`（血量未满且（血量 ≤ `nav.retreat_hp` 或 `hp_safety.value` < `utility.safety_consider`））、已在基地且（有未领取免费批次 / 弹药低于 `nav.ammo_soft_low` 且金币与兑弹额度允许 / 未满血）。敌方半场安全时低弹和免费批次不再从场上触发回基地；己方半场低弹回基地由 `Navigate` 负责；已在基地的驻留额外加固定优先级加成 |
+| `Heal` @ 前哨增益点 | 仅 `need_heal`；不因低弹被排除。区域优先级：位于中央 / 敌方区域且敌方前哨归我方完全控制且存活 → `enemy_outpost_buff`，否则位于中央 / 己方区域且己方前哨完全控制且存活 → `own_outpost_buff`；另加固定的区域优先加成（2.0，不再压过补给打分） |
+| `Navigate` | 对 8 个命名点逐个生成（基地补给、双方前哨 buff、己方前哨高地侧 / 对面 / 正面、敌方前哨高地侧 / 正面）；其中 `own_base_supply` 仅在安全（`need_heal=false`）、低弹且位于己方半场时生成（已在基地附近则跳过，由基地 `Heal` 驻留负责）；距目标点 ≤0.2 m 不生成该点；超时 `30 s` |
 | `Outpost` | 非交战、目标前哨归属敌方且血量 >0、自身在该侧任一打击点附近（`attack_radius`）；己方 / 敌方两侧各一候选 |
 | `Scan` | 始终生成（兜底） |
 
@@ -139,18 +145,28 @@ SafetySupervisor → NavGoalTracker / ActionDispatcher → bridge → Arena exec
 所有候选生成后都是分数比较；硬条件只用于上表的合法性 / 触发条件。
 
 - **`Navigate`**：各命名点有各自的基础分，由前哨控制 / 归属 / 风险 / 攻击 / 占点 / 高地驻留等派生（`score_navigate`）；
-  基地补给点额外计入血量需求、低弹压力（见下），弹药低于 `nav.low_ammo` 时再加固定高额回城加成；
-  已在同一高地时同区点衰减、敌方半场按 `own_risk` 扣分；最后减去路程代价并叠加
-  `advantage * point_weight(point)`。
-- **`Heal`**：基地补给点按血量需求、低弹压力、极低血加分、路程代价打分；前哨增益点按血量需求、控制 / 风险 / 攻击等打分（`score_heal`）。
+  基地补给点仅在己方半场安全低弹时参与，分数由弹药压力（`utility.own_half_return_ammo_weight`）、
+  未领取免费批次与安全度缺口组成；已在同一高地时同区点衰减、敌方半场按 `own_risk` 扣分；
+  最后减去路程代价并叠加 `advantage * point_weight(point)`。
+- **`Heal`**：基地补给点按血量需求、极低血加分、未领取免费批次 × 弹药压力（`utility.base_free_batch_weight`）、
+  路程代价打分；前哨增益点按血量需求、控制 / 风险 / 攻击、弹药压力 × 本地买弹吸引
+  （`utility.buff_local_buy_weight`，随免费批次以 `utility.buff_local_buy_batch_discount` 衰减；金币不超过
+  `resource.reserve_coins` 或整场兑弹额度用尽时该项为 0）等打分（`score_heal`）。
 - **`Outpost`**：按攻击强度、前哨血量、己方风险、是否已在高地 / 正面、是否需占点、低血低弹扣分、
   敌方前哨早期时间窗惩罚（按距离衰减）、平静期加成、残血前哨加成、低血守位惩罚综合（`score_outpost`）。
 - **`Scan`**：默认低分兜底；位于增益点或高地时按控制 / 风险 / 驻留给分，交战时加成，
   敌方前哨可打时让位给导航 / 进攻（`score_scan`）。
-- **低弹软打分**：两档阈值。`nav.ammo_soft_low` 决定何时开始把回基地当作候选并打分；
-  分数由剩余弹药压力（线性）和基地未领取免费批次加分组成（权重 `utility.supply_ammo_weight`、
-  `utility.supply_batch_weight`，批次按上限封顶）；弹药低于 `nav.low_ammo` 时仍保留固定高额回城加成，
-  即极低弹时压过其它候选。
+- **弹药与补给偏好（不是强制回城）**：`nav.ammo_soft_low` 决定何时产生弹药压力（低于它线性上升，
+  0 发为 1），`nav.low_ammo` 不再给基地固定回城加成。
+  - 安全（`need_heal=false`）：**敌方半场**不生成基地 `Heal` / `Navigate`，无论是否低弹、是否有免费批次都继续占点；
+    **己方半场**低弹时生成基地补给 `Navigate`（按 `utility.own_half_return_ammo_weight`、未领取免费批次和安全度打分），
+    不再继续占己方前哨；仅保留“已站在基地时完成本轮补给/回血”的驻留。
+    半场以双方前哨增益点中点的 x 坐标分界，并用 `own_outpost_buff` 所在侧确定哪边是己方（地图 x 轴为长边）。
+  - 危险（`need_heal=true`）：基地与前哨增益点按 `score_heal` 比较。基地按每批未领取免费弹加分
+    （`utility.base_free_batch_weight`，批次最多计 4，按弹药压力缩放）；增益点按本地买弹加分
+    （`utility.buff_local_buy_weight`，免费批次越多折扣越大，`utility.buff_local_buy_batch_discount`）。
+    因此金币足够、免费批次少时留在增益点回血并买弹；免费批次多、金币不足或 `resource.match_cap` 用尽时
+    更倾向回基地领免费弹。所有偏好均通过分数实现，`ResourceController` 不额外加免费批次硬跳过。
 - **低血与安全度**：`nav.retreat_hp` 与 `utility.safety_consider` 共同决定 `Heal` 候选是否生成；
   `utility.critical_hp_ratio` 与 `utility.safety_critical` 作为“候选只剩 `Heal`”的过滤。
   安全度缺口进入基地 `Heal` / `Navigate` 分数，低安全度按比例扣减敌方半场导航、`Outpost` 与 `Scan` 的分数；
@@ -161,13 +177,14 @@ SafetySupervisor → NavGoalTracker / ActionDispatcher → bridge → Arena exec
 - 与 active task 完全相同的候选：加 `utility.continue_bonus`；与 active task 不同的候选：减 `utility.switch_penalty`；
 - 与 `HistoryView.previous_task` 相同的候选：加 `utility.last_call_bonus`；
 - 不设 `min_commit` / `lease`；是否可切换仍由任务级 `can_abort()` 决定，安全层可随时覆盖。
-- 除 `Heal` 的临界血过滤外，没有“强制任务”；低血 / 低弹、交战、优势度都是通过候选生成条件或加权实现。
+- 除 `Heal` 的临界血过滤外，没有“强制任务”；低血 / 低弹、交战、优势度都是通过候选生成条件或加权实现；
+  安全时低弹在敌方半场不触发回基地，己方半场则通过回基地补给候选打分实现。
 
 ### 4.5 参数位置
 
 | 内容 | 配置 |
 | --- | --- |
-| 本策略全部打分权重、迟滞、阈值、低弹软打分权重 | `config/policies/rmuc27_utility.yaml`（`nav.*`、`utility.*`） |
-| 辅助栏买弹阈值 / 批量 / 保留金币 | 同上 `resource.*` |
+| 本策略全部打分权重、迟滞、阈值、补给偏好权重 | `config/policies/rmuc27_utility.yaml`（`nav.*`、`utility.*`） |
+| 辅助栏买弹阈值 / 批量 / 保留金币 / 整场兑弹上限 | 同上 `resource.*`（含 `resource.match_cap`） |
 | 点位坐标 | 地图策略点位配置 / [POINTS_2027.md](POINTS_2027.md) |
 | rule-based A/B 基线 | `config/profiles_rmuc27.yaml` + `rmuc27.yaml`（`strategy.use_utility=false`） |

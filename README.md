@@ -8,6 +8,8 @@
 
 本项目是旧仓库 `sentry_DecisionMaking` 的重构版本，参考 `navi_minco_bit/src/decision` 的分层设计，在 ROS 2 Jazzy + BehaviorTree.CPP v4 上重新组织代码。详细技术设计见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
+当前 2027 第一版决策模型命名为 **UC-1 · 哨兵决策 2027**；Arena 本地策略库 key 为 `uc1_2027`，手动对战时在红方策略中选择该条目即可（1/3/4/6 号队友使用规则书基线）。
+
 ## 运行环境
 
 | 项目 | 说明 |
