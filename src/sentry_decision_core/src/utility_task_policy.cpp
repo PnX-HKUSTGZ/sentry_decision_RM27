@@ -12,16 +12,17 @@ namespace sentry_decision {
 namespace {
 
 constexpr double kOutpostMaxHp = 1000.0;
-// 高地范围点内的前哨站回血是硬优先级，压过基地的低血分数。
-constexpr double kAreaHealPriorityBonus = 10.0;
+// 高地范围内前哨站增益点相对基地的少量优先（同一片区域）；
+// 真正的取舍仍由补给打分（免费批次 / 本地买弹）决定。
+constexpr double kAreaHealPriorityBonus = 2.0;
 // 已站在基地补给区且确有补弹需求时，必须留在这里完成兑换/领取；
 // 否则低弹分支会为了“继续占点”直接离开，ResourceController 来不及买弹。
 constexpr double kBaseRecoveryPriorityBonus = 10.0;
-// 低弹回城是硬需求，不能被“继续打敌方前哨”的 sticky 分数压住。
-// 20 分高于当前 outpost 候选的常规量级，保证低于 nav.low_ammo 就切回基地。
-constexpr double kLowAmmoReturnPriorityBonus = 20.0;
-// 低弹软打分：未领取的基地免费发弹按批计入回城分，最多计 4 批。
+// 未领取的基地免费发弹按批计入补给分，最多计 4 批，避免早期多批无限放大。
 constexpr int kFreeBatchScoreCap = 4;
+// 与 ResourceController 一致的 17mm 兑换约束：全队上限 1000，单次最小单位 10。
+constexpr int kTeamAmmoExchangeCap = 1000;
+constexpr int kAmmoExchangeUnit = 10;
 constexpr Duration kNavigateTimeout{30000};
 
 std::string point_name(std::string_view name) {
@@ -145,6 +146,18 @@ UtilityTaskPolicy::UtilityTaskPolicy(const PolicyConfig& config) : config_(confi
   if (const auto value = config_.number("utility.safety_risk_weight")) {
     safety_risk_weight_ = std::max(0.0, *value);
   }
+  if (const auto value = config_.number("utility.base_free_batch_weight")) {
+    base_free_batch_weight_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.buff_local_buy_weight")) {
+    buff_local_buy_weight_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.buff_local_buy_batch_discount")) {
+    buff_local_buy_batch_discount_ = std::max(0.0, *value);
+  }
+  if (const auto value = config_.number("utility.own_half_return_ammo_weight")) {
+    own_half_return_ammo_weight_ = std::max(0.0, *value);
+  }
 
   // 点位战略权重：默认 0，生产 profile 显式启用。
   point_weight_ = {
@@ -225,13 +238,7 @@ bool UtilityTaskPolicy::is_gain_point(const std::string& name) const {
 }
 
 bool UtilityTaskPolicy::free_supply_ammo_pending(const WorldState& world) const {
-  const auto duration = config_.number("match.duration_s");
-  if (!duration.has_value()) {
-    return false;
-  }
-  const int elapsed =
-      std::max(0, static_cast<int>(duration.value()) - world.upstream.game_time_remaining);
-  return world.supply_claimed_minutes < elapsed / 60;
+  return unclaimed_supply_batches(world) > 0;
 }
 
 double UtilityTaskPolicy::soft_low_ammo() const {
@@ -260,15 +267,36 @@ int UtilityTaskPolicy::unclaimed_supply_batches(const WorldState& world) const {
   return std::max(0, elapsed / 60 - world.supply_claimed_minutes);
 }
 
-double UtilityTaskPolicy::resupply_need(const WorldState& world) const {
-  const double pressure = ammo_pressure(world);
-  if (pressure <= 0.0) {
-    return 0.0;
+bool UtilityTaskPolicy::self_needs_heal(const WorldState& world) const {
+  const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
+  const int retreat_hp = static_cast<int>(config_.number("nav.retreat_hp").value_or(100.0));
+  const bool hp_not_full = world.upstream.self_hp < max_hp;
+  return hp_not_full &&
+         (world.upstream.self_hp <= retreat_hp || self_safety(world) < safety_consider_);
+}
+
+bool UtilityTaskPolicy::in_own_half(const WorldState& world) const {
+  const Point2D* own = config_.find_point(point_name(points2027::kOwnOutpostBuff));
+  const Point2D* enemy = config_.find_point(point_name(points2027::kEnemyOutpostBuff));
+  if (own == nullptr || enemy == nullptr || !world.self.valid) {
+    return true;  // 无法判断半场时退化到旧的低弹回基地行为
   }
-  const double ammo_weight = config_.number("utility.supply_ammo_weight").value_or(2.2);
-  const double batch_weight = config_.number("utility.supply_batch_weight").value_or(0.0);
-  const int batches = std::min(unclaimed_supply_batches(world), kFreeBatchScoreCap);
-  return ammo_weight * pressure + batch_weight * static_cast<double>(batches);
+  // 双方前哨增益点的中点近似场地中心线；具体己方在左还是右由 own 点决定，
+  // 这样 map 坐标与 Arena 坐标、以及单测里的镜像点位都能正确判断。
+  const double boundary_x = 0.5 * (own->x + enemy->x);
+  const bool own_is_left = own->x <= boundary_x;
+  return own_is_left ? world.self.pose.x <= boundary_x : world.self.pose.x >= boundary_x;
+}
+
+bool UtilityTaskPolicy::can_buy_local_ammo(const WorldState& world) const {
+  const double reserve = config_.number("resource.reserve_coins").value_or(0.0);
+  if (static_cast<double>(world.upstream.coins) - reserve < kAmmoExchangeUnit) {
+    return false;
+  }
+  const int match_cap =
+      std::max(0, static_cast<int>(config_.number("resource.match_cap").value_or(300.0)));
+  const int cap = std::min(match_cap, kTeamAmmoExchangeCap);
+  return cap - world.upstream.info1.ammo_exchanged_local >= kAmmoExchangeUnit;
 }
 
 double UtilityTaskPolicy::self_safety(const WorldState& world) const {
@@ -387,15 +415,15 @@ double UtilityTaskPolicy::score_navigate(const WorldState& world, const Context&
   const auto& up = world.upstream;
   const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
   const double hp_need = clamp01(1.0 - static_cast<double>(up.self_hp) / std::max(1, max_hp));
-  const double safety_need = self_safety_need(world);
-  const double ammo_need = resupply_need(world);
   double value = 0.0;
 
   if (point == point_name(points2027::kOwnBaseSupply)) {
-    value = ammo_need + safety_weight_ * safety_need;
-    if (static_cast<double>(up.self_ammo) < config_.number("nav.low_ammo").value_or(5.0)) {
-      value += 4.0 + kLowAmmoReturnPriorityBonus;
-    }
+    // 仅在“敌方半场安全不回撤”之外使用：己方半场安全低弹时回基地补给。
+    const double pressure = ammo_pressure(world);
+    const int batches = std::min(unclaimed_supply_batches(world), kFreeBatchScoreCap);
+    const double ammo_need = own_half_return_ammo_weight_ * pressure +
+                             base_free_batch_weight_ * pressure * static_cast<double>(batches);
+    value = ammo_need + safety_weight_ * self_safety_need(world);
   } else if (point == point_name(points2027::kOwnOutpostBuff)) {
     if (context.own_full && context.own_alive) {
       value = 1.4 * context.own_hold + 1.0 * context.own_risk + 0.5 * hp_need + 0.4;
@@ -460,22 +488,30 @@ double UtilityTaskPolicy::score_heal(const WorldState& world, const Context& con
   const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
   const double hp_need = clamp01(1.0 - static_cast<double>(up.self_hp) / std::max(1, max_hp));
   const double safety_need = self_safety_need(world);
-  const double ammo_need = resupply_need(world);
+  // 危险状态下的补给偏好：基地免费批次按弹药压力加分；前哨增益点本地
+  // 买弹也按压力加分，但免费批次越多吸引力越低（不做硬跳过）。
+  const double pressure = ammo_pressure(world);
+  const int batches = std::min(unclaimed_supply_batches(world), kFreeBatchScoreCap);
+  const double base_free_batch_value = base_free_batch_weight_ * pressure * batches;
+  const bool can_buy = can_buy_local_ammo(world);
+  const double local_buy_value =
+      buff_local_buy_weight_ * pressure * (can_buy ? 1.0 : 0.0) /
+      (1.0 + buff_local_buy_batch_discount_ * static_cast<double>(batches));
 
   if (point == point_name(points2027::kOwnBaseSupply)) {
-    double value = 2.4 * safety_weight_ * safety_need + 0.4 * ammo_need + 0.2;
+    double value = 2.4 * safety_weight_ * safety_need + 0.2 + base_free_batch_value;
     // 极低血时先回基地；普通低血可以和前哨站增益点比较距离后再决定。
     value += 3.0 * clamp01((hp_need - 0.75) / 0.25);
     return value - travel_cost(world, point);
   }
   if (point == point_name(points2027::kOwnOutpostBuff)) {
-    return 2.0 * safety_weight_ * safety_need + 1.2 * context.own_hold + 0.4 * context.own_risk -
-           travel_cost(world, point);
+    return 2.0 * safety_weight_ * safety_need + 1.2 * context.own_hold + 0.4 * context.own_risk +
+           local_buy_value - travel_cost(world, point);
   }
   if (point == point_name(points2027::kEnemyOutpostBuff)) {
     return 1.6 * safety_weight_ * safety_need + 1.2 * context.enemy_hold +
-           0.2 * context.enemy_attack -
-           0.8 * context.own_risk - travel_cost(world, point);
+           0.2 * context.enemy_attack - 0.8 * context.own_risk + local_buy_value -
+           travel_cost(world, point);
   }
   return -1.0e6;
 }
@@ -601,20 +637,28 @@ double UtilityTaskPolicy::score_scan(const WorldState& world, const Context& con
 
 void UtilityTaskPolicy::add_navigate_candidates(const WorldState& world, const Context& context,
                                                 std::vector<Candidate>* out) const {
+  // “安全时不回撤”只在敌方半场生效。己方半场安全低弹时，仍生成回基地
+  // 补给 Navigate（已在基地附近则跳过，由基地驻留 Heal 负责）；危险时仍由
+  // Heal 候选在基地与受控前哨增益点之间按 score_heal 比较。
+  const bool need_heal = self_needs_heal(world);
+  const bool low_ammo = static_cast<double>(world.upstream.self_ammo) < soft_low_ammo();
+  const bool can_return_base = !need_heal && low_ammo && in_own_half(world);
+  const std::string base(point_name(points2027::kOwnBaseSupply));
   const std::vector<std::string> points = {
-      point_name(points2027::kOwnBaseSupply),      point_name(points2027::kOwnOutpostBuff),
-      point_name(points2027::kEnemyOutpostBuff),   point_name(points2027::kOwnOutpostSide),
-      point_name(points2027::kOwnOutpostOpposite), point_name(points2027::kOwnOutpostFront),
-      point_name(points2027::kEnemyOutpostSide),   point_name(points2027::kEnemyOutpostFront),
+      base,
+      point_name(points2027::kOwnOutpostBuff),
+      point_name(points2027::kEnemyOutpostBuff),
+      point_name(points2027::kOwnOutpostSide),
+      point_name(points2027::kOwnOutpostOpposite),
+      point_name(points2027::kOwnOutpostFront),
+      point_name(points2027::kEnemyOutpostSide),
+      point_name(points2027::kEnemyOutpostFront),
   };
-  const int retreat_hp = static_cast<int>(config_.number("nav.retreat_hp").value_or(100.0));
   for (const auto& point : points) {
     if (!valid_point(point)) {
       continue;
     }
-    // 到达 Heal 阈值后由 Heal 直接负责导航 + 等待回血；更高的血量不要删掉
-    // 回城 Navigate，否则低弹回撤途中掉到 60% 以下会突然折返。
-    if (point == point_name(points2027::kOwnBaseSupply) && world.upstream.self_hp <= retreat_hp) {
+    if (point == base && !can_return_base) {
       continue;
     }
     // 已在目标点附近时不再生成同点 Navigate，避免到达后反复成功/重启。
@@ -632,43 +676,37 @@ void UtilityTaskPolicy::add_navigate_candidates(const WorldState& world, const C
 void UtilityTaskPolicy::add_heal_candidates(const WorldState& world, const Context& context,
                                             std::vector<Candidate>* out) const {
   const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
-  const int retreat_hp = static_cast<int>(config_.number("nav.retreat_hp").value_or(100.0));
   const bool hp_not_full = world.upstream.self_hp < max_hp;
   // 回血只在低血阈值以下触发；300/400 这类轻伤不应打断占点/转场。
   // 或者血量安全度跌破 consider（受击密度高时即使血量还高也提前回血）。
-  const bool need_heal =
-      hp_not_full &&
-      (world.upstream.self_hp <= retreat_hp || self_safety(world) < safety_consider_);
-  const bool low_ammo =
-      static_cast<double>(world.upstream.self_ammo) < soft_low_ammo();
+  const bool need_heal = self_needs_heal(world);
+  const bool low_ammo = static_cast<double>(world.upstream.self_ammo) < soft_low_ammo();
   const std::string base(point_name(points2027::kOwnBaseSupply));
   const bool free_pending = free_supply_ammo_pending(world);
   const bool at_base = at_point(world, base, 0.5);
-  // Once the sentry has come to the supply point for ammo, it should also
-  // finish its heal before leaving.  Without `base_damaged` a low-ammo trip
-  // could buy/free-claim ammo, clear `low_ammo`, and immediately leave at
-  // partial HP because the old Heal trigger only looked at retreat_hp.
+  // 已经在基地补给点时，补完这一轮的免费批次/本地兑换/回血再走；
+  // 这是驻留，不是从场上撤退。
   const bool base_damaged = at_base && hp_not_full;
-  // Low ammo is also a reason to return to the base supply, even when HP
-  // is full and no free supply grant is pending.  The ResourceController
-  // purchases locally once the sentry is standing in the exchange zone.
-  if (valid_point(base) && (need_heal || low_ammo || free_pending || base_damaged)) {
+  const bool can_buy_local = can_buy_local_ammo(world);
+  const bool base_recovery =
+      at_base && (free_pending || (low_ammo && can_buy_local) || base_damaged);
+  // 安全（need_heal=false）时，敌方半场不会再因低弹或免费批次生成基地 Heal；
+  // 己方半场的低弹回基地由 Navigate 候选负责。危险或已在基地时才生成基地 Heal。
+  if (valid_point(base) && (need_heal || base_recovery)) {
     TaskCall call{"Heal", HealParams{base, true}, Duration{0}};
     double score = score_heal(world, context, base, call);
-    const double reserve = config_.number("resource.reserve_coins").value_or(0.0);
-    const bool can_buy_local = static_cast<double>(world.upstream.coins) > reserve;
     // 已经在基地补给区时，Heal 不只是回血，也是“等待免费批次/本地兑换”
-    // 的驻留任务。给它硬优先级，避免低弹时又选中敌方阵地导航而离开。
-    if (at_base && (free_pending || (low_ammo && can_buy_local) || base_damaged)) {
+    // 的驻留任务。给它硬优先级，避免刚复活/补弹时又立刻离开。
+    if (base_recovery) {
       score += kBaseRecoveryPriorityBonus;
     }
     out->push_back(Candidate{call, score, "heal " + base});
   }
 
-  // 前哨站增益点只回血、不补弹；但血量/安全度确实需要恢复时，只要增益点仍在
-  // 我方完全控制下，就允许它参与选择，即使弹药偏低也先回血、之后再回基地补弹。
-  // 低弹本身不会触发增益点回血（need_heal 只由血量/安全度决定）。
-  // 高地范围点内按固定优先级选择：敌方前哨 buff > 己方前哨 buff > 基地。
+  // 前哨站增益点参与回血的资格只由 need_heal 决定（低弹本身不触发）。
+  // 是否回基地领免费弹、还是留在增益点回血并本地买弹，统一由 score_heal 打分。
+  // 同一时刻只生成一个前哨增益点：区域内敌方前哨 buff 优先于己方前哨 buff；
+  // 它与基地候选之间的取舍仍看总分。
   if (need_heal) {
     const bool in_center = inside_area(world, point_name(points2027::kHighlandAreaCenter));
     const std::string enemy(point_name(points2027::kEnemyOutpostBuff));
@@ -745,19 +783,15 @@ TaskPlan UtilityTaskPolicy::decide(const WorldState& world,
   std::vector<Candidate> list = candidates(world, context);
   const int max_hp = static_cast<int>(config_.number("self.max_hp").value_or(400.0));
   const bool critical_hp =
-      world.upstream.self_hp > 0 &&
-      (world.upstream.self_hp < max_hp * critical_hp_ratio_ ||
-       self_safety(world) < safety_critical_);
+      world.upstream.self_hp > 0 && (world.upstream.self_hp < max_hp * critical_hp_ratio_ ||
+                                     self_safety(world) < safety_critical_);
   const bool healing = active_task.has_value() && active_task->status == TaskStatus::kRunning &&
                        active_task->task == "Heal" && world.upstream.self_hp < max_hp;
   if (healing && active_task->call.has_value()) {
     const auto* heal = std::get_if<HealParams>(&active_task->call->params);
-    const bool low_ammo = static_cast<double>(world.upstream.self_ammo) <
-                          soft_low_ammo();
-    const bool base_heal =
-        heal != nullptr && heal->heal_point == point_name(points2027::kOwnBaseSupply);
-    // 已经开始的 Heal 继续到满血；低弹时只允许继续回基地，不能继续在前哨站吃 buff。
-    if (heal != nullptr && (!low_ammo || base_heal)) {
+    // 已经开始的 Heal 继续到满血；低弹本身不再把它强制切回基地，
+    // 是否改去基地由 need_heal 和基地/增益点打分决定。
+    if (heal != nullptr) {
       bool already_listed = false;
       for (const auto& candidate : list) {
         if (candidate.call == *active_task->call) {

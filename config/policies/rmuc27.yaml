@@ -36,8 +36,10 @@ utility:
   switch_penalty: 0.35
   continue_bonus: 0.55
   last_call_bonus: 0.15
-  supply_ammo_weight: 12.0
-  supply_batch_weight: 1.5
+  base_free_batch_weight: 3.0
+  buff_local_buy_weight: 2.4
+  buff_local_buy_batch_discount: 0.5
+  own_half_return_ammo_weight: 12.0
   safety_consider: 0.4
   safety_critical: 0.3
   safety_weight: 1.0
@@ -49,7 +51,8 @@ resource:
   enabled: true
   low_ammo: 80                 # 低于该弹量才考虑买弹
   batch: 100                   # 每次目标发数，必须是 10 的倍数
-  reserve_coins: 150           # 为立即复活 / 远程兑换保留的金币
+  reserve_coins: 250           # 为立即复活 / 远程兑换保留的金币
+  match_cap: 300               # 哨兵整场本地兑弹上限（全队 1000）
   dwell_s: 0.5                 # 在兑换点驻留确认，避免路过误触发
   retry_s: 2.0                 # 失败后的重试冷却
 

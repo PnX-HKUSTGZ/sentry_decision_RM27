@@ -27,8 +27,9 @@ hp_safety:
 nav:
   retreat_hp: 100
   recovery_hp: 400
-  # 低弹分两档：低于 ammo_soft_low 开始给回基地补给打分（按剩余弹药和
-  # 基地未领取的免费批次加分）；低于 low_ammo 时回城分数直接压过其它任务。
+  # 低于 ammo_soft_low 产生弹药压力：敌方半场安全时仍继续占点；
+  # 己方半场安全低弹时回基地补给（utility.own_half_return_ammo_weight）。
+  # low_ammo 仅作旧配置的兜底尺度保留。
   low_ammo: 5
   ammo_soft_low: 50
   supply_ammo: 150
@@ -68,10 +69,16 @@ utility:
   engaged_scan_bonus: 2.5
   strike_low_hp_penalty: 1.5
   strike_low_ammo_penalty: 1.0
-  # 低弹回城软打分：弹药压力（0..1，50 发为 0、0 发为 1）乘该权重，
-  # 加上每批未领取的基地免费发弹（最多 4 批）的加分。
-  supply_ammo_weight: 12.0
-  supply_batch_weight: 1.5
+  # 危险（need_heal）时基地与前哨增益点的补给偏好：
+  # 基地每批未领取免费弹按弹药压力加分；增益点本地买弹按弹药压力和金币/
+  # 整场兑弹上限准入加分，并随未领取免费批次增多而降低吸引力（不是硬跳过）。
+  # 弹药压力：低于 nav.ammo_soft_low 后线性上升，0 发为 1。
+  base_free_batch_weight: 3.0
+  buff_local_buy_weight: 2.4
+  buff_local_buy_batch_discount: 0.5
+  # 安全低弹时只允许在敌方半场继续占点；己方半场会回基地补给。
+  # 该权重乘弹药压力，决定己方半场低弹回基地候选的分数。
+  own_half_return_ammo_weight: 12.0
   # 低血安全度：低于 safety_consider 生成回血候选并开始扣占点分；
   # 低于 safety_critical 只保留 Heal 候选。safety_weight 作用于回血/回城分，
   # safety_risk_weight / strike_low_hp_penalty 作用于敌方半场导航与占点任务。
@@ -97,7 +104,9 @@ resource:
   # 成批地买，哨兵一次出勤能多打一轮前哨。
   low_ammo: 150
   batch: 300
-  reserve_coins: 150
+  reserve_coins: 250
+  # 哨兵整场本地 17mm 兑换上限（全队上限 1000）；免费领取不占用这个额度。
+  match_cap: 300
   dwell_s: 0.5
   retry_s: 2.0
 

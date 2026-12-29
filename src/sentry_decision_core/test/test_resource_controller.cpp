@@ -158,6 +158,125 @@ void test_stops_when_dead_or_not_running() {
   CHECK(!controller.action().has_value());
 }
 
+int exchange_target(const PolicyConfig& config, WorldState world) {
+  ResourceController controller(config);
+  world.upstream.event.supply_zone_occupied = true;
+  controller.tick(world, TimePoint{});
+  const auto action = controller.action();
+  return action.has_value() ? action->delta : 0;
+}
+
+void test_match_cap_limits_local_exchange() {
+  PolicyConfig config = make_config();
+  config.numbers["resource.low_ammo"] = 200.0;
+  config.numbers["resource.batch"] = 300.0;
+  config.numbers["resource.reserve_coins"] = 50.0;
+  config.numbers["resource.match_cap"] = 300.0;
+  config.numbers["match.duration_s"] = 420.0;
+
+  WorldState world = make_world();
+  world.upstream.self_ammo = 0;
+  world.upstream.coins = 1000;
+  world.upstream.game_time_remaining = 420;  // 无免费批次
+  world.supply_claimed_minutes = 0;
+  world.upstream.info1.ammo_exchanged_local = 0;
+  CHECK(exchange_target(config, world) == 300);
+
+  world.upstream.info1.ammo_exchanged_local = 100;
+  CHECK(exchange_target(config, world) == 200);
+
+  world.upstream.info1.ammo_exchanged_local = 250;
+  CHECK(exchange_target(config, world) == 50);
+
+  world.upstream.info1.ammo_exchanged_local = 300;
+  CHECK(exchange_target(config, world) == 0);
+
+  world.upstream.info1.ammo_exchanged_local = 350;
+  CHECK(exchange_target(config, world) == 0);
+}
+
+void test_match_cap_defaults_to_300() {
+  PolicyConfig config = make_config();
+  config.numbers["resource.low_ammo"] = 200.0;
+  config.numbers["resource.batch"] = 300.0;
+  config.numbers["resource.reserve_coins"] = 50.0;
+  config.numbers["match.duration_s"] = 420.0;
+
+  WorldState world = make_world();
+  world.upstream.self_ammo = 0;
+  world.upstream.coins = 1000;
+  world.upstream.game_time_remaining = 420;
+  world.upstream.info1.ammo_exchanged_local = 0;
+  CHECK(exchange_target(config, world) == 300);
+
+  world.upstream.info1.ammo_exchanged_local = 200;
+  CHECK(exchange_target(config, world) == 100);
+}
+
+void test_match_cap_never_exceeds_team_cap() {
+  PolicyConfig config = make_config();
+  config.numbers["resource.low_ammo"] = 200.0;
+  config.numbers["resource.batch"] = 300.0;
+  config.numbers["resource.reserve_coins"] = 50.0;
+  config.numbers["resource.match_cap"] = 1200.0;
+  config.numbers["match.duration_s"] = 420.0;
+
+  WorldState world = make_world();
+  world.upstream.self_ammo = 0;
+  world.upstream.coins = 1000;
+  world.upstream.game_time_remaining = 420;
+  world.upstream.info1.ammo_exchanged_local = 950;
+  CHECK(exchange_target(config, world) == 50);
+
+  world.upstream.info1.ammo_exchanged_local = 1000;
+  CHECK(exchange_target(config, world) == 0);
+}
+
+void test_buff_buys_with_pending_free_batches_without_hard_gate() {
+  PolicyConfig config = make_config();
+  config.numbers["resource.low_ammo"] = 150.0;
+  config.numbers["resource.batch"] = 300.0;
+  config.numbers["resource.reserve_coins"] = 50.0;
+  config.numbers["resource.match_cap"] = 300.0;
+  config.numbers["match.duration_s"] = 420.0;
+
+  ResourceController controller(config);
+  WorldState world = make_world(5.0, 0.0);  // 己方前哨增益点
+  world.upstream.event.supply_zone_occupied = false;
+  world.upstream.our_outpost_control = OutpostControl::kOwnFull;
+  world.upstream.our_outpost_hp = 1000;
+  world.upstream.event.our_outpost_buff_status = 1;
+  world.upstream.self_ammo = 0;
+  world.upstream.coins = 500;
+  world.upstream.game_time_remaining = 300;  // 已进行 120 s，有 2 批未领取
+  world.supply_claimed_minutes = 0;
+  controller.tick(world, TimePoint{});
+  const auto action = controller.action();
+  CHECK(action.has_value());
+  CHECK(action.has_value() && action->kind == DecisionActionKind::kAmmoExchange);
+  CHECK(action.has_value() && action->target == 300);
+}
+
+void test_free_supply_claim_does_not_use_match_cap() {
+  PolicyConfig config = make_config();
+  config.numbers["resource.low_ammo"] = 150.0;
+  config.numbers["resource.batch"] = 300.0;
+  config.numbers["resource.reserve_coins"] = 50.0;
+  config.numbers["resource.match_cap"] = 300.0;
+  config.numbers["match.duration_s"] = 420.0;
+
+  ResourceController controller(config);
+  WorldState world = make_world();
+  world.upstream.self_ammo = 0;
+  world.upstream.coins = 1000;
+  world.upstream.game_time_remaining = 300;  // 有未领取免费批次
+  world.supply_claimed_minutes = 0;
+  world.upstream.info1.ammo_exchanged_local = 300;  // 本地兑弹额度已用尽
+  controller.tick(world, TimePoint{});
+  CHECK(!controller.action().has_value());
+  CHECK(world.upstream.info1.ammo_exchanged_local == 300);  // 未产生额外兑换
+}
+
 void test_task_runner_keeps_main_scan_and_buys_in_background() {
   PolicyConfig config = make_config();
   config.numbers["nav.retreat_hp"] = 50.0;
@@ -189,6 +308,11 @@ int main() {
   test_requires_dwell();
   test_outpost_buff_requires_alive_and_full_control();
   test_stops_when_dead_or_not_running();
+  test_match_cap_limits_local_exchange();
+  test_match_cap_defaults_to_300();
+  test_match_cap_never_exceeds_team_cap();
+  test_buff_buys_with_pending_free_batches_without_hard_gate();
+  test_free_supply_claim_does_not_use_match_cap();
   test_task_runner_keeps_main_scan_and_buys_in_background();
 
   if (g_failures == 0) {
