@@ -32,12 +32,28 @@ struct AdvantageConfig {
   static AdvantageConfig from_config(const PolicyConfig& config);
 };
 
+// 血量安全度运行时参数。宏观项含低弹惩罚，微观项为突发受击记忆，
+// 参数由 config/policies/<POLICY>.yaml 的 hp_safety 段提供。
+struct HpSafetyConfig {
+  double max_hp = 400.0;
+  double ammo_ref = 100.0;
+  double ammo_weight = 0.35;
+  double burst_tau_s = 1.0;
+  double burst_gain = 8.0;
+  double micro_weight = 0.5;
+  double filter_tau_s = 0.75;
+  // 优势度（macro + time_bonus）对安全度的加权；优势时提高安全度。
+  double advantage_weight = 0.4;
+
+  static HpSafetyConfig from_config(const PolicyConfig& config);
+};
+
 // 信念层：从输入源取原始值，判定新鲜度，组装 WorldState。
 // 纯逻辑，不依赖 ROS，可用假实现单测；有效性变化时记录日志。
 class WorldModel {
  public:
   WorldModel(UpstreamSource& upstream, OdometrySource& odometry, NavigationSink& navigation,
-             WorldTimeouts timeouts, AdvantageConfig advantage = {});
+             WorldTimeouts timeouts, AdvantageConfig advantage = {}, HpSafetyConfig hp_safety = {});
 
   // firing_is_engagement=false 时，弹药减少不视为交战（例如 Outpost 任务正在拆前哨）。
   WorldState snapshot(TimePoint now, bool firing_is_engagement = true);
@@ -50,12 +66,15 @@ class WorldModel {
   void update_engagement(EngagementState* engagement, TimePoint now, int hp, int ammo,
                          bool firing_is_engagement);
   void update_advantage(AdvantageState* advantage, const UpstreamState& upstream, TimePoint now);
+  void update_hp_safety(HpSafety* hp_safety, const UpstreamState& upstream,
+                        const AdvantageState& advantage, TimePoint now);
 
   UpstreamSource& upstream_;
   OdometrySource& odometry_;
   NavigationSink& navigation_;
   WorldTimeouts timeouts_;
   AdvantageConfig advantage_config_;
+  HpSafetyConfig hp_safety_config_;
   bool upstream_was_valid_ = true;
   bool odometry_was_valid_ = true;
   bool navigation_was_valid_ = true;
@@ -96,6 +115,14 @@ class WorldModel {
   double advantage_filtered_ = 0.0;
   TimePoint advantage_start_{};
   TimePoint advantage_last_{};
+
+  // 血量安全度运行时状态。
+  bool hp_safety_initialized_ = false;
+  int last_hp_safety_hp_ = 0;
+  double hp_safety_recent_ = 0.0;
+  double hp_safety_micro_ = 0.0;
+  double hp_safety_filtered_ = 0.0;
+  TimePoint hp_safety_last_{};
 };
 
 }  // namespace sentry_decision

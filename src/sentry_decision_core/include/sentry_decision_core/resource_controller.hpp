@@ -47,6 +47,7 @@ class ResourceController {
   int low_ammo_ = 80;
   int batch_ = 100;
   int reserve_coins_ = 150;
+  int match_cap_ = 300;
   Duration dwell_{500};
   Duration retry_{2000};
 

@@ -41,6 +41,8 @@ TaskOutput OutpostTask::tick(const WorldState& world, TimePoint) {
   out.metrics["outpost_hp"] = static_cast<double>(hp);
   out.metrics["outpost_control"] = static_cast<double>(control);
   out.metrics["outpost_owner"] = static_cast<double>(owner);
+  // 0 = own（回防/夺回），1 = enemy（进攻）；桥会把 metrics 透传给执行端。
+  out.metrics["outpost_side"] = own_side ? 0.0 : 1.0;
 
   // 只允许攻击敌方归属的前哨站；己方归属 / 未知一律不攻击。
   if (owner != OutpostOwner::kEnemy) {

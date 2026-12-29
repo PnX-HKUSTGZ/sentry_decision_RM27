@@ -118,6 +118,18 @@ struct AdvantageState {
   bool valid = false;
 };
 
+// 哨兵自身血量安全度：越小越危险。宏观项为血量比例减去低弹惩罚，再加上
+// 优势度的宏观 / 时间补偿项（优势时更敢打，劣势时更保守）；宏观项不重复
+// 计入优势度的自身受击 micro。micro 项记录非线性受击密度（连续受击比分散
+// 受击更危险），只在血量回满时清零；value 为 raw = clamp01(macro -
+// micro_weight * micro) 经一阶低通后的结果。
+struct HpSafety {
+  double value = 0.0;
+  double macro = 0.0;
+  double micro = 0.0;
+  bool valid = false;
+};
+
 struct WorldState {
   UpstreamState upstream;
   SelfState self;
@@ -128,6 +140,7 @@ struct WorldState {
   OutpostTrend enemy_outpost_trend;
   EngagementState engagement;
   AdvantageState advantage;
+  HpSafety hp_safety;
   // 补给区免费发弹：已确认领取到的最高分钟批次（0 = 尚未领取）。
   // 与 entitled_minutes = floor(elapsed_s / 60) 比较，>= 表示当前累积批次都已领取。
   int supply_claimed_minutes = 0;

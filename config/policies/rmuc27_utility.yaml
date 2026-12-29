@@ -9,10 +9,29 @@ self:
 match:
   duration_s: 420
 
+# 自身血量安全度（WorldModel 维护，0..1，越小越危险）：
+# macro = hp/max_hp - ammo_weight * clamp01((ammo_ref - ammo) / ammo_ref)；
+# 每次掉血按当前短时受击密度加权累加到 micro（不随时间恢复，血量回满才清零）；
+# value 为 clamp01(macro - micro_weight * micro) 经一阶低通。
+hp_safety:
+  ammo_ref: 100
+  ammo_weight: 0.35
+  burst_tau_s: 1.0
+  burst_gain: 8.0
+  micro_weight: 0.5
+  filter_tau_s: 0.75
+  # 优势度（宏观项 + 时间补偿项，不含自身受击 micro）并入安全度：
+  # 优势时更愿意留在敌方高地，劣势时更保守。
+  advantage_weight: 0.4
+
 nav:
   retreat_hp: 100
   recovery_hp: 400
-  low_ammo: 50
+  # 低于 ammo_soft_low 产生弹药压力：敌方半场安全时仍继续占点；
+  # 己方半场安全低弹时回基地补给（utility.own_half_return_ammo_weight）。
+  # low_ammo 仅作旧配置的兜底尺度保留。
+  low_ammo: 5
+  ammo_soft_low: 50
   supply_ammo: 150
   patrol_dwell_s: 5.0
 
@@ -49,6 +68,24 @@ utility:
   gain_hold_bonus: 2.0
   engaged_scan_bonus: 2.5
   strike_low_hp_penalty: 1.5
+  strike_low_ammo_penalty: 1.0
+  # 危险（need_heal）时基地与前哨增益点的补给偏好：
+  # 基地每批未领取免费弹按弹药压力加分；增益点本地买弹按弹药压力和金币/
+  # 整场兑弹上限准入加分，并随未领取免费批次增多而降低吸引力（不是硬跳过）。
+  # 弹药压力：低于 nav.ammo_soft_low 后线性上升，0 发为 1。
+  base_free_batch_weight: 3.0
+  buff_local_buy_weight: 2.4
+  buff_local_buy_batch_discount: 0.5
+  # 安全低弹时只允许在敌方半场继续占点；己方半场会回基地补给。
+  # 该权重乘弹药压力，决定己方半场低弹回基地候选的分数。
+  own_half_return_ammo_weight: 12.0
+  # 低血安全度：低于 safety_consider 生成回血候选并开始扣占点分；
+  # 低于 safety_critical 只保留 Heal 候选。safety_weight 作用于回血/回城分，
+  # safety_risk_weight / strike_low_hp_penalty 作用于敌方半场导航与占点任务。
+  safety_consider: 0.4
+  safety_critical: 0.3
+  safety_weight: 1.0
+  safety_risk_weight: 0.7
   # 点位战略权重：own 半场为负，enemy 半场为正，乘以 advantage。
   point_weight:
     own_base_supply: -0.1
@@ -62,9 +99,14 @@ utility:
 
 resource:
   enabled: true
-  low_ammo: 80
-  batch: 100
-  reserve_coins: 150
+  # 17mm 兑换上限是 1000 发/队，和 1/3/4 号共用；基线队友一开场就各买
+  # 150，整场能吃掉 900 发，哨兵只买到 100 发就得反复回补给。提前、
+  # 成批地买，哨兵一次出勤能多打一轮前哨。
+  low_ammo: 150
+  batch: 300
+  reserve_coins: 250
+  # 哨兵整场本地 17mm 兑换上限（全队上限 1000）；免费领取不占用这个额度。
+  match_cap: 300
   dwell_s: 0.5
   retry_s: 2.0
 

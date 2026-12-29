@@ -83,6 +83,7 @@ ArenaObservation parse_observation(const json& value) {
   observation.self.hp = integer(self, "hp");
   observation.self.ammo = integer(self, "ammo");
   observation.self.alive = boolean(self, "alive");
+  observation.self.invulnerable = boolean(self, "invulnerable");
   observation.self.heat = number(self, "heat");
   observation.self.max_heat = number(self, "max_heat");
   observation.self.respawn_required = number(self, "respawn_required");

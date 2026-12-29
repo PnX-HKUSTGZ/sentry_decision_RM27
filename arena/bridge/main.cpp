@@ -39,9 +39,25 @@ struct PostureCommand {
 };
 
 // 粗糙版姿态优先级：低血防御 > Navigate 移动 > Outpost/Scan 进攻 > 默认防御。
+// 复活保护（invulnerable）期间受伤为 0，防御姿态只会白扣功率与冷却，
+// 因此保护期一律不使用 defense。
 // 强化进攻还要求枪口已对准，由 executor 用 aim_aligned 再与一次。
-PostureCommand posture_for(TaskState state, int hp, int ammo, int max_hp) {
+PostureCommand posture_for(TaskState state, int hp, int ammo, int max_hp, bool invulnerable) {
   const double hp_ratio = max_hp > 0 ? static_cast<double>(hp) / max_hp : 1.0;
+  if (invulnerable) {
+    switch (state) {
+      case TaskState::kOutpost:
+      case TaskState::kScan:
+        return {"attack", hp_ratio > 0.60 && ammo > 100};
+      case TaskState::kNavigate:
+      case TaskState::kHeal:
+      case TaskState::kRespawn:
+      case TaskState::kIdle:
+      case TaskState::kResource:
+      default:
+        return {"move", false};
+    }
+  }
   if (hp_ratio <= 0.35) {
     return {"defense", hp_ratio <= 0.15};
   }
@@ -78,7 +94,8 @@ class Bridge {
     navigation_.reset();
     world_model_ = std::make_unique<sentry_decision::WorldModel>(
         upstream_, odometry_, navigation_, timeouts_,
-        sentry_decision::AdvantageConfig::from_config(config_));
+        sentry_decision::AdvantageConfig::from_config(config_),
+        sentry_decision::HpSafetyConfig::from_config(config_));
     runner_ = std::make_unique<sentry_decision::TaskRunner>(config_, max_hp_, match_duration_);
     safety_ = std::make_unique<sentry_decision::SafetySupervisor>(safety_limits_);
     dispatcher_.reset();
@@ -166,8 +183,9 @@ class Bridge {
           {"request_id", action.request_id},
       });
     }
-    const PostureCommand posture = posture_for(safe.output.task_state, world.upstream.self_hp,
-                                               world.upstream.self_ammo, max_hp_);
+    const PostureCommand posture =
+        posture_for(safe.output.task_state, world.upstream.self_hp, world.upstream.self_ammo,
+                    max_hp_, observation.self.invulnerable);
     response["posture"] = posture.posture;
     response["posture_enhanced"] = posture.enhanced;
     response["game_time_remaining"] = world.upstream.game_time_remaining;

@@ -37,6 +37,9 @@ ResourceController::ResourceController(const PolicyConfig& config) : config_(con
   if (const auto value = config_.number("resource.reserve_coins")) {
     reserve_coins_ = std::max(0, static_cast<int>(*value));
   }
+  if (const auto value = config_.number("resource.match_cap")) {
+    match_cap_ = std::max(0, static_cast<int>(*value));
+  }
   if (const auto value = config_.number("resource.dwell_s")) {
     dwell_ = seconds_to_duration(std::max(0.0, *value));
   }
@@ -103,7 +106,9 @@ bool ResourceController::free_supply_ammo_pending(const WorldState& world) const
 }
 
 int ResourceController::choose_amount(const WorldState& world, int max_amount) const {
-  const int remaining = std::max(0, kAmmoExchangeCap - world.upstream.info1.ammo_exchanged_local);
+  // 单哨兵整场兑弹上限与全队 1000 发上限取较小者；免费领取不经过这里。
+  const int limit = std::min(match_cap_, kAmmoExchangeCap);
+  const int remaining = std::max(0, limit - world.upstream.info1.ammo_exchanged_local);
   const int by_cap = (remaining / kAmmoExchangeUnit) * kAmmoExchangeUnit;
   const int by_coins = std::max(0, world.upstream.coins - reserve_coins_);
   int amount = std::min({max_amount, by_cap, by_coins});
